@@ -1,0 +1,35 @@
+/*
+ * Copyright (C) 2026 The ArfoxOS Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.arfox.automations.model.action;
+
+import android.content.Context;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Base contract for automation actions executed when triggers and conditions match. */
+public interface Action {
+
+    String TYPE_AIRPLANE_MODE = "airplane_mode";
+
+    String getType();
+
+    String formatSummary(Context context);
+
+    void execute(Context context);
+
+    JSONObject toJson() throws JSONException;
+
+    static Action fromJson(JSONObject obj) {
+        final String type = obj.optString("type", "");
+        switch (type) {
+            case TYPE_AIRPLANE_MODE:
+                return AirplaneModeAction.fromJson(obj);
+            default:
+                return null;
+        }
+    }
+}
