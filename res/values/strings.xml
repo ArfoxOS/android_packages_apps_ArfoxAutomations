@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 The ArfoxOS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="automations_title">Automations</string>
+    <string name="automations_summary">Rules, triggers, actions</string>
+    <string name="automation_add">Add automation</string>
+    <string name="automation_rules_category">Rules</string>
+    <string name="automation_empty">No automations configured</string>
+    <string name="automation_new_title">New automation</string>
+    <string name="automation_enabled">Enabled</string>
+    <string name="automation_disabled">Disabled</string>
+    <string name="automation_name">Name</string>
+    <string name="automation_name_auto">Automatic</string>
+    <string name="automation_trigger_category">Trigger</string>
+    <string name="automation_trigger_type">Trigger type</string>
+    <string name="automation_trigger_pick">Choose trigger</string>
+    <string name="automation_trigger_none">None</string>
+    <string name="automation_trigger_time">Time</string>
+    <string name="automation_trigger_time_desc">Run at a specific time and days</string>
+    <string name="automation_days">Repeat</string>
+    <string name="automation_days_once">Once</string>
+    <string name="automation_days_everyday">Every day</string>
+    <string name="automation_conditions_category">Conditions</string>
+    <string name="automation_conditions_none">None (always run)</string>
+    <string name="automation_actions_category">Actions</string>
+    <string name="automation_action_add">Add action</string>
+    <string name="automation_action_pick">Choose action</string>
+    <string name="automation_action_airplane">Airplane mode</string>
+    <string name="automation_action_airplane_desc">Turn airplane mode on or off</string>
+    <string name="automation_action_airplane_on">Turn on airplane mode</string>
+    <string name="automation_action_airplane_off">Turn off airplane mode</string>
+    <string name="automation_toggle_on">Turn on</string>
+    <string name="automation_toggle_off">Turn off</string>
+    <string name="automation_selected">Selected</string>
+    <string name="automation_remove">Remove</string>
+    <string name="automation_delete">Delete automation</string>
+    <string name="automation_delete_confirm">Delete this automation?</string>
+</resources>
