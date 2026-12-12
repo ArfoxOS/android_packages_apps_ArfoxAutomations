@@ -14,6 +14,7 @@ import org.json.JSONObject;
 public interface Action {
 
     String TYPE_AIRPLANE_MODE = "airplane_mode";
+    String TYPE_WIFI = "wifi";
 
     String getType();
 
@@ -28,6 +29,8 @@ public interface Action {
         switch (type) {
             case TYPE_AIRPLANE_MODE:
                 return AirplaneModeAction.fromJson(obj);
+            case TYPE_WIFI:
+                return WifiAction.fromJson(obj);
             default:
                 return null;
         }

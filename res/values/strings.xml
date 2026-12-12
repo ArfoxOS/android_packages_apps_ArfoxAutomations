@@ -35,6 +35,10 @@
     <string name="automation_action_airplane_desc">Turn airplane mode on or off</string>
     <string name="automation_action_airplane_on">Turn on airplane mode</string>
     <string name="automation_action_airplane_off">Turn off airplane mode</string>
+    <string name="automation_action_wifi">Wi-Fi</string>
+    <string name="automation_action_wifi_desc">Turn Wi-Fi on or off</string>
+    <string name="automation_action_wifi_on">Turn on Wi-Fi</string>
+    <string name="automation_action_wifi_off">Turn off Wi-Fi</string>
     <string name="automation_toggle_on">Turn on</string>
     <string name="automation_toggle_off">Turn off</string>
     <string name="automation_selected">Selected</string>

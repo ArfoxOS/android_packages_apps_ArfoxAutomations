@@ -30,6 +30,7 @@ import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
 import com.arfox.automations.model.action.AirplaneModeAction;
 import com.arfox.automations.model.action.ToggleAction;
+import com.arfox.automations.model.action.WifiAction;
 import com.arfox.automations.model.trigger.TimeTrigger;
 import com.arfox.automations.model.trigger.Trigger;
 import com.google.android.material.button.MaterialButton;
@@ -420,7 +421,8 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
         requireActivity().setTitle(R.string.automation_action_pick);
 
         final ToggleAction[] options = {
-                new AirplaneModeAction(true)
+                new AirplaneModeAction(true),
+                new WifiAction(true)
         };
         for (ToggleAction option : options) {
             final Preference pref = new Preference(ctx);
