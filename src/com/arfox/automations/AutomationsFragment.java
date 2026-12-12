@@ -1,0 +1,559 @@
+/*
+ * Copyright (C) 2026 The ArfoxOS Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package com.arfox.automations;
+
+import android.app.TimePickerDialog;
+import android.content.Context;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.text.format.DateFormat;
+import android.view.ContextThemeWrapper;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.TextView;
+
+import androidx.preference.EditTextPreference;
+import androidx.preference.Preference;
+import androidx.preference.PreferenceCategory;
+import androidx.preference.PreferenceScreen;
+
+import com.android.settingslib.PrimarySwitchPreference;
+import com.android.settingslib.widget.MainSwitchPreference;
+import com.android.settingslib.widget.SettingsBasePreferenceFragment;
+import com.android.settingslib.widget.ZeroStatePreference;
+import com.arfox.automations.engine.AutomationScheduler;
+import com.arfox.automations.engine.AutomationStore;
+import com.arfox.automations.model.AutomationRule;
+import com.arfox.automations.model.action.Action;
+import com.arfox.automations.model.action.AirplaneModeAction;
+import com.arfox.automations.model.action.ToggleAction;
+import com.arfox.automations.model.trigger.TimeTrigger;
+import com.arfox.automations.model.trigger.Trigger;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
+import org.json.JSONObject;
+
+import java.util.List;
+
+/** List, editor, and picker sub-screens for user-defined automation rules. */
+public final class AutomationsFragment extends SettingsBasePreferenceFragment {
+
+    private enum SubScreen { NONE, PICK_TRIGGER, PICK_ACTION, EDIT_ACTION }
+
+    private AutomationRule mEditingRule;
+    private SubScreen mSubScreen = SubScreen.NONE;
+    private int mEditingActionIndex = -1;
+    private Action mPendingAction;
+
+    @Override
+    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+        if (savedInstanceState != null) {
+            final String ruleJson = savedInstanceState.getString("editing_rule_json");
+            if (ruleJson != null) {
+                try {
+                    mEditingRule = AutomationRule.fromJson(new JSONObject(ruleJson));
+                } catch (Exception ignored) {
+                }
+            }
+            final int sub = savedInstanceState.getInt("sub_screen", 0);
+            mSubScreen = SubScreen.values()[sub];
+            mEditingActionIndex = savedInstanceState.getInt("editing_action_index", -1);
+        }
+        setPreferencesFromResource(R.xml.automations_settings, rootKey);
+        rebuild();
+    }
+
+    @Override
+    public void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (mEditingRule != null) {
+            try {
+                outState.putString("editing_rule_json", mEditingRule.toJson().toString());
+            } catch (Exception ignored) {
+            }
+            outState.putInt("sub_screen", mSubScreen.ordinal());
+            outState.putInt("editing_action_index", mEditingActionIndex);
+        }
+    }
+
+    public boolean onBackPressed() {
+        if (mSubScreen != SubScreen.NONE) {
+            mSubScreen = SubScreen.NONE;
+            mPendingAction = null;
+            mEditingActionIndex = -1;
+            rebuild();
+            return true;
+        }
+        if (mEditingRule != null) {
+            mEditingRule = null;
+            rebuild();
+            return true;
+        }
+        return false;
+    }
+
+    private void rebuild() {
+        final PreferenceScreen screen = getPreferenceScreen();
+        screen.removeAll();
+
+        if (mEditingRule == null) {
+            mSubScreen = SubScreen.NONE;
+            buildListScreen(screen);
+            return;
+        }
+
+        switch (mSubScreen) {
+            case PICK_TRIGGER:
+                buildTriggerPickerScreen(screen, mEditingRule);
+                break;
+            case PICK_ACTION:
+                buildActionPickerScreen(screen);
+                break;
+            case EDIT_ACTION:
+                buildActionEditorScreen(screen, mEditingRule);
+                break;
+            default:
+                buildEditorScreen(screen, mEditingRule);
+                break;
+        }
+    }
+
+    private void buildListScreen(PreferenceScreen screen) {
+        final Context ctx = requireContext();
+        requireActivity().setTitle(R.string.automations_title);
+
+        final Preference addPref = new Preference(ctx);
+        addPref.setKey("add_automation");
+        addPref.setTitle(R.string.automation_add);
+        addPref.setIcon(R.drawable.ic_automation_add);
+        addPref.setOnPreferenceClickListener(p -> {
+            mEditingRule = AutomationRule.createDefault();
+            mSubScreen = SubScreen.NONE;
+            rebuild();
+            return true;
+        });
+        screen.addPreference(addPref);
+
+        final List<AutomationRule> rules = AutomationStore.loadAll(ctx);
+        if (rules.isEmpty()) {
+            final ZeroStatePreference empty = new ZeroStatePreference(ctx);
+            empty.setKey("empty_automations");
+            empty.setIcon(R.drawable.arfox_automation);
+            empty.setTitle(R.string.automation_empty);
+            screen.addPreference(empty);
+            return;
+        }
+
+        final PreferenceCategory cat = new PreferenceCategory(ctx);
+        cat.setTitle(R.string.automation_rules_category);
+        screen.addPreference(cat);
+
+        for (AutomationRule rule : rules) {
+            final PrimarySwitchPreference item = new PrimarySwitchPreference(ctx);
+            item.setKey("rule_" + rule.id);
+            item.setPersistent(false);
+            item.setIcon(R.drawable.ic_automation_schedule);
+            item.setTitle(rule.displayTitle(ctx));
+            item.setSummary(rule.displaySummary(ctx));
+            item.setChecked(rule.enabled);
+            item.setOnPreferenceChangeListener((p, val) -> {
+                rule.enabled = (Boolean) val;
+                saveAndReschedule(rule);
+                return true;
+            });
+            item.setOnPreferenceClickListener(p -> {
+                mEditingRule = rule;
+                mSubScreen = SubScreen.NONE;
+                rebuild();
+                return true;
+            });
+            cat.addPreference(item);
+        }
+    }
+
+    private void buildEditorScreen(PreferenceScreen screen, AutomationRule rule) {
+        final Context ctx = requireContext();
+        requireActivity().setTitle(TextUtils.isEmpty(rule.name)
+                ? ctx.getString(R.string.automation_new_title) : rule.name);
+
+        final MainSwitchPreference mainSwitch = new MainSwitchPreference(ctx);
+        mainSwitch.setKey("rule_enabled");
+        mainSwitch.setPersistent(false);
+        mainSwitch.setTitle(R.string.automation_enabled);
+        mainSwitch.setChecked(rule.enabled);
+        mainSwitch.setOnPreferenceChangeListener((p, val) -> {
+            rule.enabled = (Boolean) val;
+            saveAndReschedule(rule);
+            return true;
+        });
+        screen.addPreference(mainSwitch);
+
+        final EditTextPreference namePref = new EditTextPreference(ctx);
+        namePref.setKey("rule_name");
+        namePref.setPersistent(false);
+        namePref.setTitle(R.string.automation_name);
+        namePref.setText(rule.name);
+        namePref.setSummary(TextUtils.isEmpty(rule.name)
+                ? ctx.getString(R.string.automation_name_auto) : rule.name);
+        namePref.setOnPreferenceChangeListener((p, val) -> {
+            rule.name = val.toString().trim();
+            saveAndReschedule(rule);
+            rebuild();
+            return true;
+        });
+        screen.addPreference(namePref);
+
+        addTriggerSection(screen, ctx, rule);
+        addConditionsSection(screen, ctx);
+        addActionsSection(screen, ctx, rule);
+
+        final PreferenceCategory deleteCat = new PreferenceCategory(ctx);
+        screen.addPreference(deleteCat);
+
+        final Preference deletePref = new Preference(ctx);
+        deletePref.setKey("rule_delete");
+        deletePref.setTitle(R.string.automation_delete);
+        deletePref.setIcon(R.drawable.ic_automation_delete);
+        deletePref.setOnPreferenceClickListener(p -> {
+            new MaterialAlertDialogBuilder(materialContext(ctx))
+                    .setTitle(R.string.automation_delete)
+                    .setMessage(R.string.automation_delete_confirm)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.ok, (d, w) -> {
+                        AutomationScheduler.cancel(ctx, rule.id);
+                        AutomationStore.delete(ctx, rule.id);
+                        mEditingRule = null;
+                        rebuild();
+                    })
+                    .show();
+            return true;
+        });
+        deleteCat.addPreference(deletePref);
+    }
+
+    private void addTriggerSection(PreferenceScreen screen, Context ctx, AutomationRule rule) {
+        final PreferenceCategory cat = new PreferenceCategory(ctx);
+        cat.setTitle(R.string.automation_trigger_category);
+        screen.addPreference(cat);
+
+        final Preference typePref = new Preference(ctx);
+        typePref.setKey("rule_trigger_type");
+        typePref.setIcon(triggerIcon(rule.trigger));
+        typePref.setTitle(R.string.automation_trigger_type);
+        typePref.setSummary(triggerTypeLabel(ctx, rule.trigger));
+        typePref.setOnPreferenceClickListener(p -> {
+            mSubScreen = SubScreen.PICK_TRIGGER;
+            rebuild();
+            return true;
+        });
+        cat.addPreference(typePref);
+
+        if (rule.trigger instanceof TimeTrigger) {
+            addTimeTriggerPrefs(cat, ctx, rule, (TimeTrigger) rule.trigger);
+        }
+    }
+
+    private void addTimeTriggerPrefs(PreferenceCategory cat, Context ctx,
+            AutomationRule rule, TimeTrigger trigger) {
+        final Preference timePref = new Preference(ctx);
+        timePref.setKey("rule_time");
+        timePref.setIcon(R.drawable.ic_automation_schedule);
+        timePref.setTitle(R.string.automation_trigger_time);
+        timePref.setSummary(trigger.formatSummary(ctx));
+        timePref.setOnPreferenceClickListener(p -> {
+            showTimeTriggerDialog(ctx, rule, trigger, timePref);
+            return true;
+        });
+        cat.addPreference(timePref);
+    }
+
+    private void showTimeTriggerDialog(Context ctx, AutomationRule rule,
+            TimeTrigger trigger, Preference timePref) {
+        final Context materialCtx = materialContext(ctx);
+        final View view = LayoutInflater.from(materialCtx)
+                .inflate(R.layout.automation_time_dialog, null, false);
+        final MaterialButton timeBtn = view.findViewById(R.id.btn_pick_time);
+        final TextView summaryView = view.findViewById(R.id.days_summary);
+        final ChipGroup chipGroup = view.findViewById(R.id.days_chip_group);
+        final MaterialButton onceBtn = view.findViewById(R.id.btn_days_once);
+        final MaterialButton everydayBtn = view.findViewById(R.id.btn_days_everyday);
+
+        final TimeTrigger draft = new TimeTrigger(trigger.hour, trigger.minute, trigger.daysMask);
+        timeBtn.setText(draft.formatTime(ctx));
+        summaryView.setText(draft.formatDays(ctx));
+
+        timeBtn.setOnClickListener(v -> new TimePickerDialog(ctx, (picker, hourOfDay, minute) -> {
+            draft.hour = hourOfDay;
+            draft.minute = minute;
+            timeBtn.setText(draft.formatTime(ctx));
+        }, draft.hour, draft.minute, DateFormat.is24HourFormat(ctx)).show());
+
+        final String[] shortNames = ctx.getResources()
+                .getStringArray(R.array.automation_day_short_names);
+        final Chip[] chips = new Chip[7];
+        for (int i = 0; i < 7; i++) {
+            final int dayIndex = i;
+            final Chip chip = new Chip(materialCtx);
+            chip.setText(shortNames[i]);
+            chip.setCheckable(true);
+            chip.setCheckedIconVisible(false);
+            chip.setChecked((draft.daysMask & (1 << i)) != 0);
+            chip.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (isChecked) {
+                    draft.daysMask |= (1 << dayIndex);
+                } else {
+                    draft.daysMask &= ~(1 << dayIndex);
+                }
+                summaryView.setText(draft.formatDays(ctx));
+            });
+            chips[i] = chip;
+            chipGroup.addView(chip);
+        }
+
+        onceBtn.setOnClickListener(v -> {
+            draft.daysMask = 0;
+            for (Chip c : chips) c.setChecked(false);
+            summaryView.setText(draft.formatDays(ctx));
+        });
+        everydayBtn.setOnClickListener(v -> {
+            draft.daysMask = TimeTrigger.ALL_DAYS;
+            for (Chip c : chips) c.setChecked(true);
+            summaryView.setText(draft.formatDays(ctx));
+        });
+
+        new MaterialAlertDialogBuilder(materialCtx)
+                .setTitle(R.string.automation_trigger_time)
+                .setView(view)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.ok, (d, w) -> {
+                    trigger.hour = draft.hour;
+                    trigger.minute = draft.minute;
+                    trigger.daysMask = draft.daysMask;
+                    saveAndReschedule(rule);
+                    if (timePref != null) {
+                        timePref.setSummary(trigger.formatSummary(ctx));
+                    } else {
+                        rebuild();
+                    }
+                })
+                .show();
+    }
+
+    private void addConditionsSection(PreferenceScreen screen, Context ctx) {
+        final PreferenceCategory cat = new PreferenceCategory(ctx);
+        cat.setTitle(R.string.automation_conditions_category);
+        screen.addPreference(cat);
+
+        final Preference nonePref = new Preference(ctx);
+        nonePref.setKey("rule_conditions_none");
+        nonePref.setTitle(R.string.automation_conditions_none);
+        nonePref.setEnabled(false);
+        cat.addPreference(nonePref);
+    }
+
+    private void addActionsSection(PreferenceScreen screen, Context ctx, AutomationRule rule) {
+        final PreferenceCategory cat = new PreferenceCategory(ctx);
+        cat.setTitle(R.string.automation_actions_category);
+        screen.addPreference(cat);
+
+        for (int i = 0; i < rule.actions.size(); i++) {
+            final int index = i;
+            final Action action = rule.actions.get(i);
+            final Preference actionPref = new Preference(ctx);
+            actionPref.setKey("rule_action_" + i);
+            actionPref.setTitle(actionTitle(ctx, action));
+            actionPref.setSummary(action.formatSummary(ctx));
+            actionPref.setIcon(actionIcon(action));
+            actionPref.setOnPreferenceClickListener(p -> {
+                mEditingActionIndex = index;
+                mPendingAction = null;
+                mSubScreen = SubScreen.EDIT_ACTION;
+                rebuild();
+                return true;
+            });
+            cat.addPreference(actionPref);
+        }
+
+        final Preference addActionPref = new Preference(ctx);
+        addActionPref.setKey("rule_action_add");
+        addActionPref.setTitle(R.string.automation_action_add);
+        addActionPref.setIcon(R.drawable.ic_automation_add);
+        addActionPref.setOnPreferenceClickListener(p -> {
+            mSubScreen = SubScreen.PICK_ACTION;
+            rebuild();
+            return true;
+        });
+        cat.addPreference(addActionPref);
+    }
+
+    private void buildTriggerPickerScreen(PreferenceScreen screen, AutomationRule rule) {
+        final Context ctx = requireContext();
+        requireActivity().setTitle(R.string.automation_trigger_pick);
+
+        final Preference timeOption = new Preference(ctx);
+        timeOption.setKey("pick_trigger_time");
+        timeOption.setIcon(R.drawable.ic_automation_schedule);
+        timeOption.setTitle(R.string.automation_trigger_time);
+        timeOption.setSummary(rule.trigger instanceof TimeTrigger
+                ? ctx.getString(R.string.automation_selected)
+                : ctx.getString(R.string.automation_trigger_time_desc));
+        timeOption.setOnPreferenceClickListener(p -> {
+            if (!(rule.trigger instanceof TimeTrigger)) {
+                rule.trigger = new TimeTrigger(23, 0, TimeTrigger.ALL_DAYS);
+                saveAndReschedule(rule);
+            }
+            mSubScreen = SubScreen.NONE;
+            rebuild();
+            return true;
+        });
+        screen.addPreference(timeOption);
+    }
+
+    private void buildActionPickerScreen(PreferenceScreen screen) {
+        final Context ctx = requireContext();
+        requireActivity().setTitle(R.string.automation_action_pick);
+
+        final ToggleAction[] options = {
+                new AirplaneModeAction(true)
+        };
+        for (ToggleAction option : options) {
+            final Preference pref = new Preference(ctx);
+            pref.setKey("pick_action_" + option.getType());
+            pref.setIcon(option.getOnIconRes());
+            pref.setTitle(option.getTitleRes());
+            pref.setSummary(option.getDescriptionRes());
+            pref.setOnPreferenceClickListener(p -> {
+                mEditingActionIndex = -1;
+                mPendingAction = option;
+                mSubScreen = SubScreen.EDIT_ACTION;
+                rebuild();
+                return true;
+            });
+            screen.addPreference(pref);
+        }
+    }
+
+    private void buildActionEditorScreen(PreferenceScreen screen, AutomationRule rule) {
+        final Context ctx = requireContext();
+        final Action action = (mEditingActionIndex >= 0 && mEditingActionIndex < rule.actions.size())
+                ? rule.actions.get(mEditingActionIndex)
+                : mPendingAction;
+        if (!(action instanceof ToggleAction)) {
+            mSubScreen = SubScreen.NONE;
+            buildEditorScreen(screen, rule);
+            return;
+        }
+
+        final ToggleAction toggle = (ToggleAction) action;
+        final boolean isExisting = mEditingActionIndex >= 0;
+        requireActivity().setTitle(toggle.getTitleRes());
+
+        final Preference onPref = new Preference(ctx);
+        onPref.setKey("action_toggle_on");
+        onPref.setIcon(toggle.getOnIconRes());
+        onPref.setTitle(R.string.automation_toggle_on);
+        if (isExisting && toggle.enable) {
+            onPref.setSummary(R.string.automation_selected);
+        }
+        onPref.setOnPreferenceClickListener(p -> {
+            toggle.enable = true;
+            commitAction(rule, toggle);
+            return true;
+        });
+        screen.addPreference(onPref);
+
+        final Preference offPref = new Preference(ctx);
+        offPref.setKey("action_toggle_off");
+        offPref.setIcon(toggle.getOffIconRes());
+        offPref.setTitle(R.string.automation_toggle_off);
+        if (isExisting && !toggle.enable) {
+            offPref.setSummary(R.string.automation_selected);
+        }
+        offPref.setOnPreferenceClickListener(p -> {
+            toggle.enable = false;
+            commitAction(rule, toggle);
+            return true;
+        });
+        screen.addPreference(offPref);
+
+        if (isExisting) {
+            final PreferenceCategory removeCat = new PreferenceCategory(ctx);
+            screen.addPreference(removeCat);
+
+            final Preference removePref = new Preference(ctx);
+            removePref.setKey("action_remove");
+            removePref.setIcon(R.drawable.ic_automation_delete);
+            removePref.setTitle(R.string.automation_remove);
+            removePref.setOnPreferenceClickListener(p -> {
+                rule.actions.remove(mEditingActionIndex);
+                saveAndReschedule(rule);
+                mEditingActionIndex = -1;
+                mSubScreen = SubScreen.NONE;
+                rebuild();
+                return true;
+            });
+            removeCat.addPreference(removePref);
+        }
+    }
+
+    private void commitAction(AutomationRule rule, Action action) {
+        if (mEditingActionIndex < 0) {
+            rule.actions.add(action);
+        }
+        saveAndReschedule(rule);
+        mPendingAction = null;
+        mEditingActionIndex = -1;
+        mSubScreen = SubScreen.NONE;
+        rebuild();
+    }
+
+    private static String triggerTypeLabel(Context ctx, Trigger trigger) {
+        if (trigger instanceof TimeTrigger) {
+            return ctx.getString(R.string.automation_trigger_time);
+        }
+        return ctx.getString(R.string.automation_trigger_none);
+    }
+
+    private static int triggerIcon(Trigger trigger) {
+        if (trigger instanceof TimeTrigger) {
+            return R.drawable.ic_automation_schedule;
+        }
+        return R.drawable.ic_automation_add;
+    }
+
+    private static String actionTitle(Context ctx, Action action) {
+        if (action instanceof ToggleAction) {
+            return ctx.getString(((ToggleAction) action).getTitleRes());
+        }
+        return "";
+    }
+
+    private static int actionIcon(Action action) {
+        if (action instanceof ToggleAction) {
+            return ((ToggleAction) action).getIconRes();
+        }
+        return R.drawable.arfox_automation;
+    }
+
+    private void saveAndReschedule(AutomationRule rule) {
+        final Context ctx = requireContext();
+        if (rule.trigger == null && rule.actions.isEmpty()) {
+            AutomationScheduler.cancel(ctx, rule.id);
+            AutomationStore.delete(ctx, rule.id);
+            return;
+        }
+        AutomationStore.upsert(ctx, rule);
+        AutomationScheduler.schedule(ctx, rule);
+    }
+
+    private static Context materialContext(Context ctx) {
+        return new ContextThemeWrapper(ctx,
+                com.google.android.material.R.style.Theme_Material3_DynamicColors_DayNight);
+    }
+}
