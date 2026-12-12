@@ -43,6 +43,10 @@
     <string name="automation_action_bluetooth_desc">Turn Bluetooth on or off</string>
     <string name="automation_action_bluetooth_on">Turn on Bluetooth</string>
     <string name="automation_action_bluetooth_off">Turn off Bluetooth</string>
+    <string name="automation_action_mobile_data">Mobile data</string>
+    <string name="automation_action_mobile_data_desc">Turn mobile data on or off</string>
+    <string name="automation_action_mobile_data_on">Turn on mobile data</string>
+    <string name="automation_action_mobile_data_off">Turn off mobile data</string>
     <string name="automation_toggle_on">Turn on</string>
     <string name="automation_toggle_off">Turn off</string>
     <string name="automation_selected">Selected</string>

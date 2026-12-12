@@ -16,6 +16,7 @@ public interface Action {
     String TYPE_AIRPLANE_MODE = "airplane_mode";
     String TYPE_WIFI = "wifi";
     String TYPE_BLUETOOTH = "bluetooth";
+    String TYPE_MOBILE_DATA = "mobile_data";
 
     String getType();
 
@@ -34,6 +35,8 @@ public interface Action {
                 return WifiAction.fromJson(obj);
             case TYPE_BLUETOOTH:
                 return BluetoothAction.fromJson(obj);
+            case TYPE_MOBILE_DATA:
+                return MobileDataAction.fromJson(obj);
             default:
                 return null;
         }
