@@ -29,6 +29,7 @@ import com.arfox.automations.engine.AutomationStore;
 import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
 import com.arfox.automations.model.action.AirplaneModeAction;
+import com.arfox.automations.model.action.BluetoothAction;
 import com.arfox.automations.model.action.ToggleAction;
 import com.arfox.automations.model.action.WifiAction;
 import com.arfox.automations.model.trigger.TimeTrigger;
@@ -422,7 +423,8 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
 
         final ToggleAction[] options = {
                 new AirplaneModeAction(true),
-                new WifiAction(true)
+                new WifiAction(true),
+                new BluetoothAction(true)
         };
         for (ToggleAction option : options) {
             final Preference pref = new Preference(ctx);
