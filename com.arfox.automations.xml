@@ -2,8 +2,11 @@
 <permissions>
     <privapp-permissions package="com.arfox.automations">
         <permission name="android.permission.CONTROL_DISPLAY_COLOR_TRANSFORMS" />
+        <permission name="android.permission.FORCE_STOP_PACKAGES" />
         <permission name="android.permission.MODIFY_DAY_NIGHT_MODE" />
         <permission name="android.permission.MODIFY_PHONE_STATE" />
+        <permission name="android.permission.POWER_SAVER" />
+        <permission name="android.permission.REBOOT" />
         <permission name="android.permission.SCHEDULE_EXACT_ALARM" />
         <permission name="android.permission.TETHER_PRIVILEGED" />
         <permission name="android.permission.WRITE_SECURE_SETTINGS" />

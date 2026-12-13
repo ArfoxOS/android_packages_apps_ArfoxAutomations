@@ -19,6 +19,7 @@
     <string name="automation_name_auto">Automatic</string>
     <string name="automation_duplicate">Duplicate automation</string>
     <string name="automation_copy_suffix">%s (Copy)</string>
+
     <string name="automation_trigger_category">Trigger</string>
     <string name="automation_trigger_type">Trigger type</string>
     <string name="automation_trigger_pick">Choose trigger</string>
@@ -65,6 +66,7 @@
     <string name="automation_days">Repeat</string>
     <string name="automation_days_once">Once</string>
     <string name="automation_days_everyday">Every day</string>
+
     <string name="automation_conditions_category">Conditions</string>
     <string name="automation_cond_add">Add condition</string>
     <string name="automation_cond_pick">Choose condition</string>
@@ -110,7 +112,7 @@
     <string name="automation_cond_dnd_desc">Check if Do Not Disturb is active</string>
     <string name="automation_cond_is_on">When on</string>
     <string name="automation_cond_is_off">When off</string>
-    <string name="automation_percent_value">%d%%</string>
+
     <string name="automation_actions_category">Actions</string>
     <string name="automation_action_add">Add action</string>
     <string name="automation_action_pick">Choose action</string>
@@ -151,6 +153,7 @@
     <string name="automation_action_brightness_desc">Set brightness level or auto-brightness</string>
     <string name="automation_brightness_auto">Adaptive brightness</string>
     <string name="automation_brightness_manual">Manual level</string>
+    <string name="automation_percent_value">%d%%</string>
     <string name="automation_action_timeout">Screen timeout</string>
     <string name="automation_action_timeout_desc">Set display sleep timeout</string>
     <string name="automation_seconds_value">%d s</string>
@@ -183,6 +186,26 @@
     <string name="automation_action_rotate_desc">Turn auto-rotate on or off</string>
     <string name="automation_action_rotate_on">Turn on auto-rotate</string>
     <string name="automation_action_rotate_off">Turn off auto-rotate</string>
+    <string name="automation_action_battery_saver">Battery Saver</string>
+    <string name="automation_action_battery_saver_desc">Turn Battery Saver on or off</string>
+    <string name="automation_action_battery_saver_on">Turn on Battery Saver</string>
+    <string name="automation_action_battery_saver_off">Turn off Battery Saver</string>
+    <string name="automation_action_delay">Sleep / Delay</string>
+    <string name="automation_action_delay_desc">Pause before running the next action</string>
+    <string name="automation_action_delay_summary">Wait %d s</string>
+    <string name="automation_action_delay_seconds">Seconds</string>
+    <string name="automation_action_force_stop">Force stop app</string>
+    <string name="automation_action_force_stop_desc">Stop a running application</string>
+    <string name="automation_action_launch_app">Launch app</string>
+    <string name="automation_action_launch_app_desc">Open an application</string>
+    <string name="automation_app_none">No app selected</string>
+    <string name="automation_action_notify">Notification</string>
+    <string name="automation_action_notify_desc">Show a local notification</string>
+    <string name="automation_notify_title">Title</string>
+    <string name="automation_notify_message">Message</string>
+    <string name="automation_action_reboot">Reboot device</string>
+    <string name="automation_action_reboot_desc">Restart the device</string>
+
     <string name="automation_toggle_on">Turn on</string>
     <string name="automation_toggle_off">Turn off</string>
     <string name="automation_run_now">Run now</string>

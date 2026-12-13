@@ -5,17 +5,11 @@
 
 package com.arfox.automations;
 
-import android.app.TimePickerDialog;
 import android.content.Context;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
-import android.text.format.DateFormat;
-import android.view.ContextThemeWrapper;
-import android.view.LayoutInflater;
-import android.view.View;
-import android.widget.TextView;
 
 import androidx.preference.EditTextPreference;
 import androidx.preference.Preference;
@@ -32,17 +26,22 @@ import com.arfox.automations.engine.AutomationStore;
 import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
 import com.arfox.automations.model.action.AirplaneModeAction;
+import com.arfox.automations.model.action.AppAction;
 import com.arfox.automations.model.action.AutoRotateAction;
+import com.arfox.automations.model.action.BatterySaverAction;
 import com.arfox.automations.model.action.BluetoothAction;
 import com.arfox.automations.model.action.BrightnessAction;
 import com.arfox.automations.model.action.DarkThemeAction;
+import com.arfox.automations.model.action.DelayAction;
 import com.arfox.automations.model.action.DndAction;
 import com.arfox.automations.model.action.HotspotAction;
 import com.arfox.automations.model.action.LocationAction;
 import com.arfox.automations.model.action.MobileDataAction;
 import com.arfox.automations.model.action.NfcAction;
 import com.arfox.automations.model.action.NightLightAction;
+import com.arfox.automations.model.action.NotificationAction;
 import com.arfox.automations.model.action.PrivateDnsAction;
+import com.arfox.automations.model.action.RebootAction;
 import com.arfox.automations.model.action.RingerModeAction;
 import com.arfox.automations.model.action.ScreenTimeoutAction;
 import com.arfox.automations.model.action.ToggleAction;
@@ -63,9 +62,6 @@ import com.arfox.automations.model.trigger.StateTrigger;
 import com.arfox.automations.model.trigger.TimeTrigger;
 import com.arfox.automations.model.trigger.Trigger;
 import com.arfox.automations.model.trigger.WifiConnectedTrigger;
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.chip.Chip;
-import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import org.json.JSONObject;
@@ -98,8 +94,7 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
                 } catch (Exception ignored) {
                 }
             }
-            final int sub = savedInstanceState.getInt("sub_screen", 0);
-            mSubScreen = SubScreen.values()[sub];
+            mSubScreen = SubScreen.values()[savedInstanceState.getInt("sub_screen", 0)];
             mEditingConditionIndex = savedInstanceState.getInt("editing_condition_index", -1);
             mEditingActionIndex = savedInstanceState.getInt("editing_action_index", -1);
         }
@@ -308,52 +303,7 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         addTriggerSection(screen, ctx, rule);
         addConditionsSection(screen, ctx, rule);
         addActionsSection(screen, ctx, rule);
-
-        final PreferenceCategory deleteCat = new PreferenceCategory(ctx);
-        screen.addPreference(deleteCat);
-
-        if (AutomationStore.findById(ctx, rule.id) != null) {
-            final Preference dupPref = new Preference(ctx);
-            dupPref.setKey("rule_duplicate");
-            dupPref.setIcon(R.drawable.ic_automation_copy);
-            dupPref.setTitle(R.string.automation_duplicate);
-            dupPref.setOnPreferenceClickListener(p -> {
-                try {
-                    final JSONObject copyJson = rule.toJson();
-                    copyJson.put("id", UUID.randomUUID().toString());
-                    copyJson.put("lastRunMillis", 0L);
-                    final AutomationRule copy = AutomationRule.fromJson(copyJson);
-                    copy.name = ctx.getString(R.string.automation_copy_suffix,
-                            rule.displayTitle(ctx));
-                    saveAndReschedule(copy);
-                    mEditingRule = copy;
-                    rebuild();
-                } catch (Exception ignored) {
-                }
-                return true;
-            });
-            deleteCat.addPreference(dupPref);
-        }
-
-        final Preference deletePref = new Preference(ctx);
-        deletePref.setKey("rule_delete");
-        deletePref.setTitle(R.string.automation_delete);
-        deletePref.setIcon(R.drawable.ic_automation_delete);
-        deletePref.setOnPreferenceClickListener(p -> {
-            new MaterialAlertDialogBuilder(materialContext(ctx))
-                    .setTitle(R.string.automation_delete)
-                    .setMessage(R.string.automation_delete_confirm)
-                    .setNegativeButton(R.string.cancel, null)
-                    .setPositiveButton(R.string.ok, (d, w) -> {
-                        AutomationScheduler.cancel(ctx, rule.id);
-                        AutomationStore.delete(ctx, rule.id);
-                        mEditingRule = null;
-                        rebuild();
-                    })
-                    .show();
-            return true;
-        });
-        deleteCat.addPreference(deletePref);
+        addRuleManagementSection(screen, ctx, rule);
     }
 
     private void addTriggerSection(PreferenceScreen screen, Context ctx, AutomationRule rule) {
@@ -363,9 +313,12 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
 
         final Preference typePref = new Preference(ctx);
         typePref.setKey("rule_trigger_type");
-        typePref.setIcon(triggerIcon(rule.trigger));
+        typePref.setIcon(rule.trigger != null
+                ? rule.trigger.getIconRes() : R.drawable.ic_automation_add);
         typePref.setTitle(R.string.automation_trigger_type);
-        typePref.setSummary(triggerTypeLabel(ctx, rule.trigger));
+        typePref.setSummary(rule.trigger != null
+                ? ctx.getString(rule.trigger.getTitleRes())
+                : ctx.getString(R.string.automation_trigger_none));
         typePref.setOnPreferenceClickListener(p -> {
             mSubScreen = SubScreen.PICK_TRIGGER;
             rebuild();
@@ -374,7 +327,17 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         cat.addPreference(typePref);
 
         if (rule.trigger instanceof TimeTrigger) {
-            addTimeTriggerPrefs(cat, ctx, rule, (TimeTrigger) rule.trigger);
+            final TimeTrigger tt = (TimeTrigger) rule.trigger;
+            final Preference timePref = new Preference(ctx);
+            timePref.setKey("rule_time");
+            timePref.setIcon(R.drawable.ic_automation_schedule);
+            timePref.setTitle(R.string.automation_trigger_time);
+            timePref.setSummary(tt.formatSummary(ctx));
+            timePref.setOnPreferenceClickListener(p -> {
+                AutomationEditors.showTimeTriggerDialog(ctx, rule, tt, timePref, this);
+                return true;
+            });
+            cat.addPreference(timePref);
         } else if (rule.trigger instanceof IntervalTrigger
                 || rule.trigger instanceof StateTrigger
                 || rule.trigger instanceof WifiConnectedTrigger
@@ -391,92 +354,6 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
             });
             cat.addPreference(cfgPref);
         }
-    }
-
-    private void addTimeTriggerPrefs(PreferenceCategory cat, Context ctx,
-            AutomationRule rule, TimeTrigger trigger) {
-        final Preference timePref = new Preference(ctx);
-        timePref.setKey("rule_time");
-        timePref.setIcon(R.drawable.ic_automation_schedule);
-        timePref.setTitle(R.string.automation_trigger_time);
-        timePref.setSummary(trigger.formatSummary(ctx));
-        timePref.setOnPreferenceClickListener(p -> {
-            showTimeTriggerDialog(ctx, rule, trigger, timePref);
-            return true;
-        });
-        cat.addPreference(timePref);
-    }
-
-    private void showTimeTriggerDialog(Context ctx, AutomationRule rule,
-            TimeTrigger trigger, Preference timePref) {
-        final Context materialCtx = materialContext(ctx);
-        final View view = LayoutInflater.from(materialCtx)
-                .inflate(R.layout.automation_time_dialog, null, false);
-        final MaterialButton timeBtn = view.findViewById(R.id.btn_pick_time);
-        final TextView summaryView = view.findViewById(R.id.days_summary);
-        final ChipGroup chipGroup = view.findViewById(R.id.days_chip_group);
-        final MaterialButton onceBtn = view.findViewById(R.id.btn_days_once);
-        final MaterialButton everydayBtn = view.findViewById(R.id.btn_days_everyday);
-
-        final TimeTrigger draft = new TimeTrigger(trigger.hour, trigger.minute, trigger.daysMask);
-        timeBtn.setText(draft.formatTime(ctx));
-        summaryView.setText(draft.formatDays(ctx));
-
-        timeBtn.setOnClickListener(v -> new TimePickerDialog(ctx, (picker, hourOfDay, minute) -> {
-            draft.hour = hourOfDay;
-            draft.minute = minute;
-            timeBtn.setText(draft.formatTime(ctx));
-        }, draft.hour, draft.minute, DateFormat.is24HourFormat(ctx)).show());
-
-        final String[] shortNames = ctx.getResources()
-                .getStringArray(R.array.automation_day_short_names);
-        final Chip[] chips = new Chip[7];
-        for (int i = 0; i < 7; i++) {
-            final int dayIndex = i;
-            final Chip chip = new Chip(materialCtx);
-            chip.setText(shortNames[i]);
-            chip.setCheckable(true);
-            chip.setCheckedIconVisible(false);
-            chip.setChecked((draft.daysMask & (1 << i)) != 0);
-            chip.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                if (isChecked) {
-                    draft.daysMask |= (1 << dayIndex);
-                } else {
-                    draft.daysMask &= ~(1 << dayIndex);
-                }
-                summaryView.setText(draft.formatDays(ctx));
-            });
-            chips[i] = chip;
-            chipGroup.addView(chip);
-        }
-
-        onceBtn.setOnClickListener(v -> {
-            draft.daysMask = 0;
-            for (Chip c : chips) c.setChecked(false);
-            summaryView.setText(draft.formatDays(ctx));
-        });
-        everydayBtn.setOnClickListener(v -> {
-            draft.daysMask = TimeTrigger.ALL_DAYS;
-            for (Chip c : chips) c.setChecked(true);
-            summaryView.setText(draft.formatDays(ctx));
-        });
-
-        new MaterialAlertDialogBuilder(materialCtx)
-                .setTitle(R.string.automation_trigger_time)
-                .setView(view)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.ok, (d, w) -> {
-                    trigger.hour = draft.hour;
-                    trigger.minute = draft.minute;
-                    trigger.daysMask = draft.daysMask;
-                    saveAndReschedule(rule);
-                    if (timePref != null) {
-                        timePref.setSummary(trigger.formatSummary(ctx));
-                    } else {
-                        rebuild();
-                    }
-                })
-                .show();
     }
 
     private void addConditionsSection(PreferenceScreen screen, Context ctx, AutomationRule rule) {
@@ -514,53 +391,6 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         cat.addPreference(addCondPref);
     }
 
-    private void buildConditionPickerScreen(PreferenceScreen screen) {
-        final Context ctx = requireContext();
-        requireActivity().setTitle(R.string.automation_cond_pick);
-
-        final Condition[] options = {
-                new TimeRangeCondition(22, 0, 7, 0),
-                new DayOfWeekCondition(TimeTrigger.ALL_DAYS),
-                new ChargingCondition(true),
-                new BatteryLevelCondition(false, 20),
-                new StateCondition(Condition.TYPE_BATTERY_SAVER, true),
-                new WifiConnectedCondition("", true),
-                new StateCondition(Condition.TYPE_WIFI_STATE, true),
-                new BluetoothConnectedCondition("", "", true),
-                new StateCondition(Condition.TYPE_BLUETOOTH, true),
-                new StateCondition(Condition.TYPE_MOBILE_DATA, true),
-                new StateCondition(Condition.TYPE_AIRPLANE_MODE, true),
-                new StateCondition(Condition.TYPE_VPN, true),
-                new StateCondition(Condition.TYPE_SCREEN, true),
-                new StateCondition(Condition.TYPE_DND, true)
-        };
-        for (Condition option : options) {
-            final Preference pref = new Preference(ctx);
-            pref.setKey("pick_cond_" + option.getType());
-            pref.setIcon(option.getIconRes());
-            pref.setTitle(option.getTitleRes());
-            pref.setSummary(option.getDescriptionRes());
-            pref.setOnPreferenceClickListener(p -> {
-                mEditingConditionIndex = -1;
-                mPendingCondition = option;
-                mSubScreen = SubScreen.EDIT_CONDITION;
-                rebuild();
-                return true;
-            });
-            screen.addPreference(pref);
-        }
-    }
-
-    @Override
-    public void commitCondition(AutomationRule rule, Condition cond, boolean close) {
-        if (mEditingConditionIndex < 0) {
-            rule.conditions.add(cond);
-            mEditingConditionIndex = rule.conditions.size() - 1;
-        }
-        saveAndReschedule(rule);
-        if (close) closeSubScreen();
-    }
-
     private void addActionsSection(PreferenceScreen screen, Context ctx, AutomationRule rule) {
         final PreferenceCategory cat = new PreferenceCategory(ctx);
         cat.setTitle(R.string.automation_actions_category);
@@ -594,6 +424,58 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
             return true;
         });
         cat.addPreference(addActionPref);
+    }
+
+    private void addRuleManagementSection(PreferenceScreen screen, Context ctx,
+            AutomationRule rule) {
+        final List<AutomationRule> allRules = AutomationStore.loadAll(ctx);
+        final int pos = indexOfRule(allRules, rule.id);
+
+        final PreferenceCategory manageCat = new PreferenceCategory(ctx);
+        screen.addPreference(manageCat);
+
+        if (pos >= 0) {
+            final Preference dupPref = new Preference(ctx);
+            dupPref.setKey("rule_duplicate");
+            dupPref.setIcon(R.drawable.ic_automation_copy);
+            dupPref.setTitle(R.string.automation_duplicate);
+            dupPref.setOnPreferenceClickListener(p -> {
+                try {
+                    final JSONObject copyJson = rule.toJson();
+                    copyJson.put("id", UUID.randomUUID().toString());
+                    copyJson.put("lastRunMillis", 0L);
+                    final AutomationRule copy = AutomationRule.fromJson(copyJson);
+                    copy.name = ctx.getString(R.string.automation_copy_suffix,
+                            rule.displayTitle(ctx));
+                    saveAndReschedule(copy);
+                    mEditingRule = copy;
+                    rebuild();
+                } catch (Exception ignored) {
+                }
+                return true;
+            });
+            manageCat.addPreference(dupPref);
+        }
+
+        final Preference deletePref = new Preference(ctx);
+        deletePref.setKey("rule_delete");
+        deletePref.setTitle(R.string.automation_delete);
+        deletePref.setIcon(R.drawable.ic_automation_delete);
+        deletePref.setOnPreferenceClickListener(p -> {
+            new MaterialAlertDialogBuilder(AutomationEditors.materialContext(ctx))
+                    .setTitle(R.string.automation_delete)
+                    .setMessage(R.string.automation_delete_confirm)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.ok, (d, w) -> {
+                        AutomationScheduler.cancel(ctx, rule.id);
+                        AutomationStore.delete(ctx, rule.id);
+                        mEditingRule = null;
+                        rebuild();
+                    })
+                    .show();
+            return true;
+        });
+        manageCat.addPreference(deletePref);
     }
 
     private void buildTriggerPickerScreen(PreferenceScreen screen, AutomationRule rule) {
@@ -671,9 +553,35 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         } else if (rule.trigger instanceof StateTrigger) {
             final StateTrigger st = (StateTrigger) rule.trigger;
             requireActivity().setTitle(st.getTitleRes());
-            addBinaryTriggerPrefs(screen, ctx, rule, st.getIconRes(),
-                    st.getTrueLabelRes(), st.getFalseLabelRes(),
-                    st.enabled, v -> st.enabled = v);
+            final Preference truePref = new Preference(ctx);
+            truePref.setKey("trigger_state_true");
+            truePref.setIcon(st.getIconRes());
+            truePref.setTitle(st.getTrueLabelRes());
+            if (st.enabled) truePref.setSummary(R.string.automation_selected);
+            truePref.setOnPreferenceClickListener(p -> {
+                st.enabled = true;
+                saveAndReschedule(rule);
+                mSubScreen = SubScreen.NONE;
+                rebuild();
+                return true;
+            });
+            screen.addPreference(truePref);
+
+            if (!Trigger.TYPE_WIFI_CONNECTED.equals(st.type)) {
+                final Preference falsePref = new Preference(ctx);
+                falsePref.setKey("trigger_state_false");
+                falsePref.setIcon(st.getIconRes());
+                falsePref.setTitle(st.getFalseLabelRes());
+                if (!st.enabled) falsePref.setSummary(R.string.automation_selected);
+                falsePref.setOnPreferenceClickListener(p -> {
+                    st.enabled = false;
+                    saveAndReschedule(rule);
+                    mSubScreen = SubScreen.NONE;
+                    rebuild();
+                    return true;
+                });
+                screen.addPreference(falsePref);
+            }
         } else if (rule.trigger instanceof WifiConnectedTrigger) {
             final WifiConnectedTrigger wt = (WifiConnectedTrigger) rule.trigger;
             requireActivity().setTitle(wt.getTitleRes());
@@ -739,6 +647,43 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         screen.addPreference(fPref);
     }
 
+    private void buildConditionPickerScreen(PreferenceScreen screen) {
+        final Context ctx = requireContext();
+        requireActivity().setTitle(R.string.automation_cond_pick);
+
+        final Condition[] options = {
+                new TimeRangeCondition(22, 0, 7, 0),
+                new DayOfWeekCondition(TimeTrigger.ALL_DAYS),
+                new ChargingCondition(true),
+                new BatteryLevelCondition(false, 20),
+                new StateCondition(Condition.TYPE_BATTERY_SAVER, true),
+                new WifiConnectedCondition("", true),
+                new StateCondition(Condition.TYPE_WIFI_STATE, true),
+                new BluetoothConnectedCondition("", "", true),
+                new StateCondition(Condition.TYPE_BLUETOOTH, true),
+                new StateCondition(Condition.TYPE_MOBILE_DATA, true),
+                new StateCondition(Condition.TYPE_AIRPLANE_MODE, true),
+                new StateCondition(Condition.TYPE_VPN, true),
+                new StateCondition(Condition.TYPE_SCREEN, true),
+                new StateCondition(Condition.TYPE_DND, true)
+        };
+        for (Condition option : options) {
+            final Preference pref = new Preference(ctx);
+            pref.setKey("pick_cond_" + option.getType());
+            pref.setIcon(option.getIconRes());
+            pref.setTitle(option.getTitleRes());
+            pref.setSummary(option.getDescriptionRes());
+            pref.setOnPreferenceClickListener(p -> {
+                mEditingConditionIndex = -1;
+                mPendingCondition = option;
+                mSubScreen = SubScreen.EDIT_CONDITION;
+                rebuild();
+                return true;
+            });
+            screen.addPreference(pref);
+        }
+    }
+
     private void buildActionPickerScreen(PreferenceScreen screen) {
         final Context ctx = requireContext();
         requireActivity().setTitle(R.string.automation_action_pick);
@@ -759,7 +704,13 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
                 new DndAction(true),
                 new RingerModeAction(AudioManager.RINGER_MODE_VIBRATE),
                 new VolumeAction(AudioManager.STREAM_MUSIC, 50),
-                new AutoRotateAction(true)
+                new AutoRotateAction(true),
+                new BatterySaverAction(true),
+                new DelayAction(2),
+                new AppAction(Action.TYPE_FORCE_STOP_APP, ""),
+                new AppAction(Action.TYPE_LAUNCH_APP, ""),
+                new NotificationAction("", ""),
+                new RebootAction()
         };
         for (Action option : options) {
             final Preference pref = new Preference(ctx);
@@ -779,68 +730,22 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
     }
 
     @Override
+    public void commitCondition(AutomationRule rule, Condition cond, boolean close) {
+        if (mEditingConditionIndex < 0) {
+            rule.conditions.add(cond);
+            mEditingConditionIndex = rule.conditions.size() - 1;
+        }
+        saveAndReschedule(rule);
+        if (close) closeSubScreen();
+    }
+
+    @Override
     public void commitAction(AutomationRule rule, Action action) {
         if (mEditingActionIndex < 0) {
             rule.actions.add(action);
         }
         saveAndReschedule(rule);
         closeSubScreen();
-    }
-
-    private static String triggerTypeLabel(Context ctx, Trigger trigger) {
-        if (trigger != null) {
-            return ctx.getString(trigger.getTitleRes());
-        }
-        return ctx.getString(R.string.automation_trigger_none);
-    }
-
-    private static int triggerIcon(Trigger trigger) {
-        if (trigger != null) {
-            return trigger.getIconRes();
-        }
-        return R.drawable.ic_automation_add;
-    }
-
-    private static String actionTitle(Context ctx, Action action) {
-        if (action instanceof ToggleAction) {
-            return ctx.getString(((ToggleAction) action).getTitleRes());
-        }
-        switch (action.getType()) {
-            case Action.TYPE_PRIVATE_DNS: return ctx.getString(R.string.automation_action_dns);
-            case Action.TYPE_BRIGHTNESS: return ctx.getString(R.string.automation_action_brightness);
-            case Action.TYPE_SCREEN_TIMEOUT: return ctx.getString(R.string.automation_action_timeout);
-            case Action.TYPE_RINGER_MODE: return ctx.getString(R.string.automation_action_ringer);
-            case Action.TYPE_VOLUME: return ctx.getString(R.string.automation_action_volume);
-            default: return "";
-        }
-    }
-
-    private static int actionDescriptionRes(Action action) {
-        if (action instanceof ToggleAction) {
-            return ((ToggleAction) action).getDescriptionRes();
-        }
-        switch (action.getType()) {
-            case Action.TYPE_PRIVATE_DNS: return R.string.automation_action_dns_desc;
-            case Action.TYPE_BRIGHTNESS: return R.string.automation_action_brightness_desc;
-            case Action.TYPE_SCREEN_TIMEOUT: return R.string.automation_action_timeout_desc;
-            case Action.TYPE_RINGER_MODE: return R.string.automation_action_ringer_desc;
-            case Action.TYPE_VOLUME: return R.string.automation_action_volume_desc;
-            default: return R.string.automations_title;
-        }
-    }
-
-    private static int actionIcon(Action action) {
-        if (action instanceof ToggleAction) {
-            return ((ToggleAction) action).getIconRes();
-        }
-        switch (action.getType()) {
-            case Action.TYPE_PRIVATE_DNS: return R.drawable.ic_automation_dns;
-            case Action.TYPE_BRIGHTNESS:
-            case Action.TYPE_SCREEN_TIMEOUT: return R.drawable.ic_automation_brightness;
-            case Action.TYPE_RINGER_MODE:
-            case Action.TYPE_VOLUME: return R.drawable.ic_automation_volume;
-            default: return R.drawable.arfox_automation;
-        }
     }
 
     @Override
@@ -855,8 +760,67 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         AutomationScheduler.schedule(ctx, rule);
     }
 
-    private static Context materialContext(Context ctx) {
-        return new ContextThemeWrapper(ctx,
-                com.google.android.material.R.style.Theme_Material3_DynamicColors_DayNight);
+    private static int indexOfRule(List<AutomationRule> rules, String id) {
+        for (int i = 0; i < rules.size(); i++) {
+            if (rules.get(i).id.equals(id)) return i;
+        }
+        return -1;
+    }
+
+    private static String actionTitle(Context ctx, Action action) {
+        if (action instanceof ToggleAction) {
+            return ctx.getString(((ToggleAction) action).getTitleRes());
+        }
+        switch (action.getType()) {
+            case Action.TYPE_PRIVATE_DNS: return ctx.getString(R.string.automation_action_dns);
+            case Action.TYPE_BRIGHTNESS: return ctx.getString(R.string.automation_action_brightness);
+            case Action.TYPE_SCREEN_TIMEOUT: return ctx.getString(R.string.automation_action_timeout);
+            case Action.TYPE_RINGER_MODE: return ctx.getString(R.string.automation_action_ringer);
+            case Action.TYPE_VOLUME: return ctx.getString(R.string.automation_action_volume);
+            case Action.TYPE_DELAY: return ctx.getString(R.string.automation_action_delay);
+            case Action.TYPE_FORCE_STOP_APP: return ctx.getString(R.string.automation_action_force_stop);
+            case Action.TYPE_LAUNCH_APP: return ctx.getString(R.string.automation_action_launch_app);
+            case Action.TYPE_NOTIFICATION: return ctx.getString(R.string.automation_action_notify);
+            case Action.TYPE_REBOOT: return ctx.getString(R.string.automation_action_reboot);
+            default: return "";
+        }
+    }
+
+    private static int actionDescriptionRes(Action action) {
+        if (action instanceof ToggleAction) {
+            return ((ToggleAction) action).getDescriptionRes();
+        }
+        switch (action.getType()) {
+            case Action.TYPE_PRIVATE_DNS: return R.string.automation_action_dns_desc;
+            case Action.TYPE_BRIGHTNESS: return R.string.automation_action_brightness_desc;
+            case Action.TYPE_SCREEN_TIMEOUT: return R.string.automation_action_timeout_desc;
+            case Action.TYPE_RINGER_MODE: return R.string.automation_action_ringer_desc;
+            case Action.TYPE_VOLUME: return R.string.automation_action_volume_desc;
+            case Action.TYPE_DELAY: return R.string.automation_action_delay_desc;
+            case Action.TYPE_FORCE_STOP_APP: return R.string.automation_action_force_stop_desc;
+            case Action.TYPE_LAUNCH_APP: return R.string.automation_action_launch_app_desc;
+            case Action.TYPE_NOTIFICATION: return R.string.automation_action_notify_desc;
+            case Action.TYPE_REBOOT: return R.string.automation_action_reboot_desc;
+            default: return R.string.automations_title;
+        }
+    }
+
+    private static int actionIcon(Action action) {
+        if (action instanceof ToggleAction) {
+            return ((ToggleAction) action).getIconRes();
+        }
+        switch (action.getType()) {
+            case Action.TYPE_PRIVATE_DNS: return R.drawable.ic_automation_dns;
+            case Action.TYPE_BRIGHTNESS:
+            case Action.TYPE_SCREEN_TIMEOUT: return R.drawable.ic_automation_brightness;
+            case Action.TYPE_RINGER_MODE:
+            case Action.TYPE_VOLUME: return R.drawable.ic_automation_volume;
+            case Action.TYPE_DELAY: return R.drawable.ic_automation_delay;
+            case Action.TYPE_FORCE_STOP_APP:
+            case Action.TYPE_LAUNCH_APP: return R.drawable.ic_automation_app;
+            case Action.TYPE_NOTIFICATION: return R.drawable.ic_automation_notify;
+            case Action.TYPE_REBOOT: return R.drawable.ic_automation_power;
+            default: return R.drawable.arfox_automation;
+        }
     }
 }

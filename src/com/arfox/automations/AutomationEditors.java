@@ -10,6 +10,8 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiManager;
@@ -19,7 +21,6 @@ import android.text.format.DateFormat;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.EditText;
 import android.widget.TextView;
 
 import androidx.preference.EditTextPreference;
@@ -30,8 +31,12 @@ import androidx.preference.PreferenceScreen;
 
 import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
+import com.arfox.automations.model.action.AppAction;
 import com.arfox.automations.model.action.BrightnessAction;
+import com.arfox.automations.model.action.DelayAction;
+import com.arfox.automations.model.action.NotificationAction;
 import com.arfox.automations.model.action.PrivateDnsAction;
+import com.arfox.automations.model.action.RebootAction;
 import com.arfox.automations.model.action.RingerModeAction;
 import com.arfox.automations.model.action.ScreenTimeoutAction;
 import com.arfox.automations.model.action.ToggleAction;
@@ -53,11 +58,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Shared picker and condition editor helpers. */
+/** Editor sub-screen and dialog builders for triggers, conditions, and actions. */
 final class AutomationEditors {
 
     interface Host {
@@ -68,17 +74,63 @@ final class AutomationEditors {
         void rebuild();
     }
 
-    interface BtDeviceConsumer { void accept(String address, String name); }
-    interface SsidConsumer { void accept(String ssid); }
-    private interface IntConsumer { void accept(int value); }
-    private interface TimeConsumer { void accept(int hour, int minute); }
-    private interface BooleanConsumer { void accept(boolean value); }
-
     private AutomationEditors() {}
 
     static Context materialContext(Context ctx) {
         return new ContextThemeWrapper(ctx,
                 com.google.android.material.R.style.Theme_Material3_DynamicColors_DayNight);
+    }
+
+    static void showTimeTriggerDialog(Context ctx, AutomationRule rule,
+            TimeTrigger trigger, Preference timePref, Host host) {
+        final Context materialCtx = materialContext(ctx);
+        final View view = LayoutInflater.from(materialCtx)
+                .inflate(R.layout.automation_time_dialog, null, false);
+        final MaterialButton timeBtn = view.findViewById(R.id.btn_pick_time);
+        final TextView summaryView = view.findViewById(R.id.days_summary);
+        final ChipGroup chipGroup = view.findViewById(R.id.days_chip_group);
+        final MaterialButton onceBtn = view.findViewById(R.id.btn_days_once);
+        final MaterialButton everydayBtn = view.findViewById(R.id.btn_days_everyday);
+
+        final TimeTrigger draft = new TimeTrigger(trigger.hour, trigger.minute, trigger.daysMask);
+        timeBtn.setText(draft.formatTime(ctx));
+        summaryView.setText(draft.formatDays(ctx));
+
+        timeBtn.setOnClickListener(v -> new TimePickerDialog(ctx, (p, h, m) -> {
+            draft.hour = h;
+            draft.minute = m;
+            timeBtn.setText(draft.formatTime(ctx));
+        }, draft.hour, draft.minute, DateFormat.is24HourFormat(ctx)).show());
+
+        final Chip[] chips = bindDayChips(ctx, materialCtx, chipGroup, draft.daysMask,
+                newMask -> {
+                    draft.daysMask = newMask;
+                    summaryView.setText(draft.formatDays(ctx));
+                });
+
+        onceBtn.setOnClickListener(v -> {
+            draft.daysMask = 0;
+            for (Chip c : chips) c.setChecked(false);
+            summaryView.setText(draft.formatDays(ctx));
+        });
+        everydayBtn.setOnClickListener(v -> {
+            draft.daysMask = TimeTrigger.ALL_DAYS;
+            for (Chip c : chips) c.setChecked(true);
+            summaryView.setText(draft.formatDays(ctx));
+        });
+
+        new MaterialAlertDialogBuilder(materialCtx)
+                .setTitle(R.string.automation_trigger_time)
+                .setView(view)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.ok, (d, w) -> {
+                    trigger.hour = draft.hour;
+                    trigger.minute = draft.minute;
+                    trigger.daysMask = draft.daysMask;
+                    host.saveAndReschedule(rule);
+                    timePref.setSummary(trigger.formatSummary(ctx));
+                })
+                .show();
     }
 
     static void showDaysDialog(Context ctx, int currentMask, IntConsumer onConfirm) {
@@ -93,27 +145,10 @@ final class AutomationEditors {
 
         final int[] mask = {currentMask};
         summaryView.setText(new TimeTrigger(0, 0, mask[0]).formatDays(ctx));
-        final String[] shortNames = ctx.getResources()
-                .getStringArray(R.array.automation_day_short_names);
-        final Chip[] chips = new Chip[7];
-        for (int i = 0; i < 7; i++) {
-            final int dayIndex = i;
-            final Chip chip = new Chip(materialCtx);
-            chip.setText(shortNames[i]);
-            chip.setCheckable(true);
-            chip.setCheckedIconVisible(false);
-            chip.setChecked((currentMask & (1 << i)) != 0);
-            chip.setOnCheckedChangeListener((bv, isChecked) -> {
-                if (isChecked) {
-                    mask[0] |= (1 << dayIndex);
-                } else {
-                    mask[0] &= ~(1 << dayIndex);
-                }
-                summaryView.setText(new TimeTrigger(0, 0, mask[0]).formatDays(ctx));
-            });
-            chips[i] = chip;
-            chipGroup.addView(chip);
-        }
+        final Chip[] chips = bindDayChips(ctx, materialCtx, chipGroup, mask[0], newMask -> {
+            mask[0] = newMask;
+            summaryView.setText(new TimeTrigger(0, 0, mask[0]).formatDays(ctx));
+        });
 
         onceBtn.setOnClickListener(v -> {
             mask[0] = 0;
@@ -132,6 +167,33 @@ final class AutomationEditors {
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.ok, (d, w) -> onConfirm.accept(mask[0]))
                 .show();
+    }
+
+    private static Chip[] bindDayChips(Context ctx, Context materialCtx,
+            ChipGroup group, int initialMask, IntConsumer onChanged) {
+        final String[] shortNames = ctx.getResources()
+                .getStringArray(R.array.automation_day_short_names);
+        final int[] mask = {initialMask};
+        final Chip[] chips = new Chip[7];
+        for (int i = 0; i < 7; i++) {
+            final int dayIndex = i;
+            final Chip chip = new Chip(materialCtx);
+            chip.setText(shortNames[i]);
+            chip.setCheckable(true);
+            chip.setCheckedIconVisible(false);
+            chip.setChecked((initialMask & (1 << i)) != 0);
+            chip.setOnCheckedChangeListener((bv, isChecked) -> {
+                if (isChecked) {
+                    mask[0] |= (1 << dayIndex);
+                } else {
+                    mask[0] &= ~(1 << dayIndex);
+                }
+                onChanged.accept(mask[0]);
+            });
+            chips[i] = chip;
+            group.addView(chip);
+        }
+        return chips;
     }
 
     static void buildConditionEditor(PreferenceScreen screen, Context ctx,
@@ -217,7 +279,7 @@ final class AutomationEditors {
                     });
         } else if (cond instanceof WifiConnectedCondition) {
             final WifiConnectedCondition wc = (WifiConnectedCondition) cond;
-            addWifiSelectorPref(screen, ctx, wc.targetLabel(ctx), wc.ssid, newSsid -> {
+            addWifiSelectorPref(screen, ctx, wc.targetLabel(ctx), wc.ssid, (newSsid) -> {
                 wc.ssid = newSsid;
                 host.commitCondition(rule, wc, false);
                 host.rebuild();
@@ -253,19 +315,11 @@ final class AutomationEditors {
         }
 
         if (isExisting) {
-            final PreferenceCategory cat = new PreferenceCategory(ctx);
-            screen.addPreference(cat);
-            final Preference p = new Preference(ctx);
-            p.setKey("cond_remove");
-            p.setIcon(R.drawable.ic_automation_delete);
-            p.setTitle(R.string.automation_remove);
-            p.setOnPreferenceClickListener(pref -> {
+            addRemoveSection(screen, ctx, "cond_remove", () -> {
                 rule.conditions.remove(condIndex);
                 host.saveAndReschedule(rule);
                 host.closeSubScreen();
-                return true;
             });
-            cat.addPreference(p);
         }
     }
 
@@ -279,6 +333,14 @@ final class AutomationEditors {
                     toggle.enable, isExisting, v -> {
                         toggle.enable = v;
                         host.commitAction(rule, toggle);
+                    });
+        } else if (action instanceof DelayAction) {
+            final DelayAction delay = (DelayAction) action;
+            addNumberPref(screen, ctx, "action_delay_sec",
+                    R.string.automation_action_delay_seconds, delay.seconds,
+                    delay.formatSummary(ctx), 1, 3600, val -> {
+                        delay.seconds = val;
+                        host.commitAction(rule, delay);
                     });
         } else if (action instanceof PrivateDnsAction) {
             buildDnsEditor(screen, ctx, rule, (PrivateDnsAction) action, isExisting, host);
@@ -330,22 +392,21 @@ final class AutomationEditors {
             }
         } else if (action instanceof VolumeAction) {
             buildVolumeEditor(screen, ctx, rule, (VolumeAction) action, isExisting, host);
+        } else if (action instanceof AppAction) {
+            buildAppPicker(screen, ctx, rule, (AppAction) action, host);
+        } else if (action instanceof NotificationAction) {
+            buildNotifyEditor(screen, ctx, rule, (NotificationAction) action, isExisting, host);
+        } else if (action instanceof RebootAction) {
+            addConfirmPref(screen, ctx, "action_reboot_confirm",
+                    () -> host.commitAction(rule, action));
         }
 
         if (isExisting) {
-            final PreferenceCategory cat = new PreferenceCategory(ctx);
-            screen.addPreference(cat);
-            final Preference p = new Preference(ctx);
-            p.setKey("action_remove");
-            p.setIcon(R.drawable.ic_automation_delete);
-            p.setTitle(R.string.automation_remove);
-            p.setOnPreferenceClickListener(pref -> {
+            addRemoveSection(screen, ctx, "action_remove", () -> {
                 rule.actions.remove(actionIndex);
                 host.saveAndReschedule(rule);
                 host.closeSubScreen();
-                return true;
             });
-            cat.addPreference(p);
         }
     }
 
@@ -457,6 +518,71 @@ final class AutomationEditors {
                 });
     }
 
+    private static void buildAppPicker(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, AppAction aa, Host host) {
+        final PackageManager pm = ctx.getPackageManager();
+        final List<ApplicationInfo> apps = new ArrayList<>();
+        for (ApplicationInfo info : pm.getInstalledApplications(0)) {
+            if (pm.getLaunchIntentForPackage(info.packageName) != null) {
+                apps.add(info);
+            }
+        }
+        apps.sort(Comparator.comparing(a -> a.loadLabel(pm).toString(),
+                String.CASE_INSENSITIVE_ORDER));
+
+        for (ApplicationInfo info : apps) {
+            final Preference p = new Preference(ctx);
+            p.setKey("app_" + info.packageName);
+            p.setIcon(info.loadIcon(pm));
+            p.setTitle(info.loadLabel(pm));
+            p.setSummary(info.packageName);
+            p.setOnPreferenceClickListener(pref -> {
+                aa.packageName = info.packageName;
+                host.commitAction(rule, aa);
+                return true;
+            });
+            screen.addPreference(p);
+        }
+    }
+
+    private static void buildNotifyEditor(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, NotificationAction na, boolean isExisting, Host host) {
+        final EditTextPreference titlePref = new EditTextPreference(ctx);
+        titlePref.setKey("notify_title");
+        titlePref.setPersistent(false);
+        titlePref.setTitle(R.string.automation_notify_title);
+        titlePref.setText(na.title);
+        titlePref.setSummary(na.title);
+        titlePref.setOnPreferenceChangeListener((p, val) -> {
+            na.title = val.toString().trim();
+            titlePref.setSummary(na.title);
+            if (isExisting) host.saveAndReschedule(rule);
+            return true;
+        });
+        screen.addPreference(titlePref);
+
+        final EditTextPreference msgPref = new EditTextPreference(ctx);
+        msgPref.setKey("notify_msg");
+        msgPref.setPersistent(false);
+        msgPref.setTitle(R.string.automation_notify_message);
+        msgPref.setText(na.message);
+        msgPref.setSummary(na.message);
+        msgPref.setOnPreferenceChangeListener((p, val) -> {
+            na.message = val.toString().trim();
+            msgPref.setSummary(na.message);
+            if (isExisting) host.saveAndReschedule(rule);
+            return true;
+        });
+        screen.addPreference(msgPref);
+
+        if (!isExisting) {
+            addConfirmPref(screen, ctx, "notify_confirm", () -> host.commitAction(rule, na));
+        }
+    }
+
+    interface BtDeviceConsumer { void accept(String address, String name); }
+    interface SsidConsumer { void accept(String ssid); }
+
     static void addBluetoothDevicePref(PreferenceScreen screen, Context ctx,
             String summary, String currentAddress, BtDeviceConsumer onPicked) {
         final Preference devPref = new Preference(ctx);
@@ -480,7 +606,9 @@ final class AutomationEditors {
                 for (BluetoothDevice d : bonded) {
                     final String addr = d.getAddress();
                     final String name = TextUtils.isEmpty(d.getName()) ? addr : d.getName();
-                    if (addr.equals(currentAddress)) selected = labels.size();
+                    if (addr.equals(currentAddress)) {
+                        selected = labels.size();
+                    }
                     labels.add(name);
                     addrs.add(addr);
                     names.add(name);
@@ -559,7 +687,7 @@ final class AutomationEditors {
     }
 
     private static void promptManualSsid(Context ctx, String currentSsid, SsidConsumer onPicked) {
-        final EditText input = new EditText(materialContext(ctx));
+        final android.widget.EditText input = new android.widget.EditText(materialContext(ctx));
         input.setText(currentSsid);
         new MaterialAlertDialogBuilder(materialContext(ctx))
                 .setTitle(R.string.automation_wifi_manual_ssid)
@@ -569,6 +697,10 @@ final class AutomationEditors {
                         onPicked.accept(input.getText().toString().trim()))
                 .show();
     }
+
+    private interface IntConsumer { void accept(int value); }
+    private interface TimeConsumer { void accept(int hour, int minute); }
+    private interface BooleanConsumer { void accept(boolean value); }
 
     private static void addTimePref(PreferenceScreen screen, Context ctx, String key,
             int titleRes, int hour, int minute, TimeConsumer onSet) {
@@ -653,6 +785,22 @@ final class AutomationEditors {
             return true;
         });
         screen.addPreference(p);
+    }
+
+    private static void addRemoveSection(PreferenceScreen screen, Context ctx, String key,
+            Runnable onRemove) {
+        final PreferenceCategory cat = new PreferenceCategory(ctx);
+        screen.addPreference(cat);
+
+        final Preference p = new Preference(ctx);
+        p.setKey(key);
+        p.setIcon(R.drawable.ic_automation_delete);
+        p.setTitle(R.string.automation_remove);
+        p.setOnPreferenceClickListener(pref -> {
+            onRemove.run();
+            return true;
+        });
+        cat.addPreference(p);
     }
 
     private static String formatHm(Context ctx, int hour, int minute) {
