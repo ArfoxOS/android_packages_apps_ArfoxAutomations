@@ -42,6 +42,21 @@ public final class TimeTrigger implements Trigger {
         return TYPE_TIME;
     }
 
+    @Override
+    public int getTitleRes() {
+        return R.string.automation_trigger_time;
+    }
+
+    @Override
+    public int getDescriptionRes() {
+        return R.string.automation_trigger_time_desc;
+    }
+
+    @Override
+    public int getIconRes() {
+        return R.drawable.ic_automation_schedule;
+    }
+
     public String formatTime(Context context) {
         final Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, hour);

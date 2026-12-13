@@ -13,7 +13,11 @@ import android.util.Log;
 import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
 import com.arfox.automations.model.condition.Condition;
+import com.arfox.automations.model.trigger.BluetoothConnectedTrigger;
+import com.arfox.automations.model.trigger.BootTrigger;
+import com.arfox.automations.model.trigger.StateTrigger;
 import com.arfox.automations.model.trigger.TimeTrigger;
+import com.arfox.automations.model.trigger.WifiConnectedTrigger;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,6 +37,48 @@ public final class AutomationExecutor {
             return;
         }
         executeRule(context, rule, false);
+    }
+
+    public static void onBootCompleted(Context context) {
+        for (AutomationRule rule : AutomationStore.loadAll(context)) {
+            if (rule.enabled && rule.trigger instanceof BootTrigger) {
+                executeRule(context, rule, false);
+            }
+        }
+    }
+
+    public static void onStateChanged(Context context, String triggerType, boolean newState) {
+        for (AutomationRule rule : AutomationStore.loadAll(context)) {
+            if (!rule.enabled || !(rule.trigger instanceof StateTrigger)) continue;
+            final StateTrigger st = (StateTrigger) rule.trigger;
+            if (triggerType.equals(st.type) && st.enabled == newState) {
+                executeRule(context, rule, false);
+            }
+        }
+    }
+
+    public static void onBluetoothConnectionChanged(
+            Context context, String address, boolean connected) {
+        for (AutomationRule rule : AutomationStore.loadAll(context)) {
+            if (!rule.enabled || !(rule.trigger instanceof BluetoothConnectedTrigger)) continue;
+            final BluetoothConnectedTrigger bt = (BluetoothConnectedTrigger) rule.trigger;
+            if (bt.connected == connected
+                    && (bt.address.isEmpty() || bt.address.equals(address))) {
+                executeRule(context, rule, false);
+            }
+        }
+    }
+
+    public static void onWifiConnectionChanged(
+            Context context, String ssid, boolean connected) {
+        for (AutomationRule rule : AutomationStore.loadAll(context)) {
+            if (!rule.enabled || !(rule.trigger instanceof WifiConnectedTrigger)) continue;
+            final WifiConnectedTrigger wt = (WifiConnectedTrigger) rule.trigger;
+            if (wt.connected == connected
+                    && (wt.ssid.isEmpty() || wt.ssid.equals(ssid))) {
+                executeRule(context, rule, false);
+            }
+        }
     }
 
     public static void runNow(Context context, AutomationRule rule, Runnable onComplete) {
@@ -70,7 +116,7 @@ public final class AutomationExecutor {
                     || rule.trigger != null || !rule.actions.isEmpty()) {
                 AutomationStore.upsert(context, rule);
             }
-            if (!manual) {
+            if (!manual && rule.trigger instanceof TimeTrigger) {
                 AutomationScheduler.schedule(context, rule);
             }
         }

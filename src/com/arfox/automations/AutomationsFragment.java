@@ -8,6 +8,7 @@ package com.arfox.automations;
 import android.app.TimePickerDialog;
 import android.content.Context;
 import android.os.Bundle;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.view.ContextThemeWrapper;
@@ -34,8 +35,13 @@ import com.arfox.automations.model.action.BluetoothAction;
 import com.arfox.automations.model.action.MobileDataAction;
 import com.arfox.automations.model.action.ToggleAction;
 import com.arfox.automations.model.action.WifiAction;
+import com.arfox.automations.model.trigger.BluetoothConnectedTrigger;
+import com.arfox.automations.model.trigger.BootTrigger;
+import com.arfox.automations.model.trigger.IntervalTrigger;
+import com.arfox.automations.model.trigger.StateTrigger;
 import com.arfox.automations.model.trigger.TimeTrigger;
 import com.arfox.automations.model.trigger.Trigger;
+import com.arfox.automations.model.trigger.WifiConnectedTrigger;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
@@ -49,7 +55,7 @@ import java.util.UUID;
 /** List, editor, and picker sub-screens for user-defined automation rules. */
 public final class AutomationsFragment extends SettingsBasePreferenceFragment {
 
-    private enum SubScreen { NONE, PICK_TRIGGER, PICK_ACTION, EDIT_ACTION }
+    private enum SubScreen { NONE, PICK_TRIGGER, EDIT_TRIGGER, PICK_ACTION, EDIT_ACTION }
 
     private AutomationRule mEditingRule;
     private SubScreen mSubScreen = SubScreen.NONE;
@@ -117,6 +123,9 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
             case PICK_TRIGGER:
                 buildTriggerPickerScreen(screen, mEditingRule);
                 break;
+            case EDIT_TRIGGER:
+                buildTriggerEditorScreen(screen, mEditingRule);
+                break;
             case PICK_ACTION:
                 buildActionPickerScreen(screen);
                 break;
@@ -163,7 +172,8 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
             final PrimarySwitchPreference item = new PrimarySwitchPreference(ctx);
             item.setKey("rule_" + rule.id);
             item.setPersistent(false);
-            item.setIcon(R.drawable.ic_automation_schedule);
+            item.setIcon(rule.trigger != null
+                    ? rule.trigger.getIconRes() : R.drawable.ic_automation_schedule);
             item.setTitle(rule.displayTitle(ctx));
             item.setSummary(rule.displaySummary(ctx));
             item.setChecked(rule.enabled);
@@ -301,6 +311,21 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
 
         if (rule.trigger instanceof TimeTrigger) {
             addTimeTriggerPrefs(cat, ctx, rule, (TimeTrigger) rule.trigger);
+        } else if (rule.trigger instanceof IntervalTrigger
+                || rule.trigger instanceof StateTrigger
+                || rule.trigger instanceof WifiConnectedTrigger
+                || rule.trigger instanceof BluetoothConnectedTrigger) {
+            final Preference cfgPref = new Preference(ctx);
+            cfgPref.setKey("rule_trigger_cfg");
+            cfgPref.setIcon(rule.trigger.getIconRes());
+            cfgPref.setTitle(rule.trigger.getTitleRes());
+            cfgPref.setSummary(rule.trigger.formatSummary(ctx));
+            cfgPref.setOnPreferenceClickListener(p -> {
+                mSubScreen = SubScreen.EDIT_TRIGGER;
+                rebuild();
+                return true;
+            });
+            cat.addPreference(cfgPref);
         }
     }
 
@@ -441,23 +466,143 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
         final Context ctx = requireContext();
         requireActivity().setTitle(R.string.automation_trigger_pick);
 
-        final Preference timeOption = new Preference(ctx);
-        timeOption.setKey("pick_trigger_time");
-        timeOption.setIcon(R.drawable.ic_automation_schedule);
-        timeOption.setTitle(R.string.automation_trigger_time);
-        timeOption.setSummary(rule.trigger instanceof TimeTrigger
-                ? ctx.getString(R.string.automation_selected)
-                : ctx.getString(R.string.automation_trigger_time_desc));
-        timeOption.setOnPreferenceClickListener(p -> {
-            if (!(rule.trigger instanceof TimeTrigger)) {
-                rule.trigger = new TimeTrigger(23, 0, TimeTrigger.ALL_DAYS);
+        final Trigger[] options = {
+                new TimeTrigger(23, 0, TimeTrigger.ALL_DAYS),
+                new IntervalTrigger(60),
+                new BootTrigger(),
+                new StateTrigger(Trigger.TYPE_CHARGER, true),
+                new StateTrigger(Trigger.TYPE_WIFI_STATE, true),
+                new WifiConnectedTrigger("", true),
+                new StateTrigger(Trigger.TYPE_BLUETOOTH_STATE, true),
+                new BluetoothConnectedTrigger("", "", true),
+                new StateTrigger(Trigger.TYPE_AIRPLANE_MODE, true),
+                new StateTrigger(Trigger.TYPE_DND, true),
+                new StateTrigger(Trigger.TYPE_BATTERY_LOW, true),
+                new StateTrigger(Trigger.TYPE_BATTERY_SAVER, true)
+        };
+        for (Trigger option : options) {
+            final Preference p = new Preference(ctx);
+            p.setKey("pick_trigger_" + option.getType());
+            p.setIcon(option.getIconRes());
+            p.setTitle(option.getTitleRes());
+            final boolean isCurrent = rule.trigger != null
+                    && rule.trigger.getType().equals(option.getType());
+            p.setSummary(isCurrent ? ctx.getString(R.string.automation_selected)
+                    : ctx.getString(option.getDescriptionRes()));
+            p.setOnPreferenceClickListener(pref -> {
+                if (!isCurrent) {
+                    rule.trigger = option;
+                    saveAndReschedule(rule);
+                }
+                if (rule.trigger instanceof IntervalTrigger
+                        || rule.trigger instanceof StateTrigger
+                        || rule.trigger instanceof WifiConnectedTrigger
+                        || rule.trigger instanceof BluetoothConnectedTrigger) {
+                    mSubScreen = SubScreen.EDIT_TRIGGER;
+                } else {
+                    mSubScreen = SubScreen.NONE;
+                }
+                rebuild();
+                return true;
+            });
+            screen.addPreference(p);
+        }
+    }
+
+    private void buildTriggerEditorScreen(PreferenceScreen screen, AutomationRule rule) {
+        final Context ctx = requireContext();
+        if (rule.trigger instanceof IntervalTrigger) {
+            final IntervalTrigger it = (IntervalTrigger) rule.trigger;
+            requireActivity().setTitle(it.getTitleRes());
+            final EditTextPreference minPref = new EditTextPreference(ctx);
+            minPref.setKey("trigger_interval_min");
+            minPref.setPersistent(false);
+            minPref.setIcon(it.getIconRes());
+            minPref.setTitle(R.string.automation_trigger_interval_minutes);
+            minPref.setText(String.valueOf(it.minutes));
+            minPref.setSummary(it.formatSummary(ctx));
+            minPref.setOnBindEditTextListener(et -> et.setInputType(InputType.TYPE_CLASS_NUMBER));
+            minPref.setOnPreferenceChangeListener((p, val) -> {
+                try {
+                    it.minutes = Math.max(15, Integer.parseInt(val.toString().trim()));
+                } catch (NumberFormatException e) {
+                    return false;
+                }
                 saveAndReschedule(rule);
-            }
+                mSubScreen = SubScreen.NONE;
+                rebuild();
+                return true;
+            });
+            screen.addPreference(minPref);
+        } else if (rule.trigger instanceof StateTrigger) {
+            final StateTrigger st = (StateTrigger) rule.trigger;
+            requireActivity().setTitle(st.getTitleRes());
+            addBinaryTriggerPrefs(screen, ctx, rule, st.getIconRes(),
+                    st.getTrueLabelRes(), st.getFalseLabelRes(),
+                    st.enabled, v -> st.enabled = v);
+        } else if (rule.trigger instanceof WifiConnectedTrigger) {
+            final WifiConnectedTrigger wt = (WifiConnectedTrigger) rule.trigger;
+            requireActivity().setTitle(wt.getTitleRes());
+            AutomationEditors.addWifiSelectorPref(screen, ctx, wt.targetLabel(ctx), wt.ssid,
+                    ssid -> {
+                        wt.ssid = ssid;
+                        saveAndReschedule(rule);
+                        rebuild();
+                    });
+            addBinaryTriggerPrefs(screen, ctx, rule, wt.getIconRes(),
+                    R.string.automation_state_connected, R.string.automation_state_disconnected,
+                    wt.connected, v -> wt.connected = v);
+        } else if (rule.trigger instanceof BluetoothConnectedTrigger) {
+            final BluetoothConnectedTrigger bt = (BluetoothConnectedTrigger) rule.trigger;
+            requireActivity().setTitle(bt.getTitleRes());
+            AutomationEditors.addBluetoothDevicePref(screen, ctx, bt.targetLabel(ctx), bt.address,
+                    (addr, name) -> {
+                        bt.address = addr;
+                        bt.deviceName = name;
+                        saveAndReschedule(rule);
+                        rebuild();
+                    });
+            addBinaryTriggerPrefs(screen, ctx, rule, bt.getIconRes(),
+                    R.string.automation_state_connected, R.string.automation_state_disconnected,
+                    bt.connected, v -> bt.connected = v);
+        } else {
+            mSubScreen = SubScreen.NONE;
+            buildEditorScreen(screen, rule);
+        }
+    }
+
+    private interface BoolSetter { void set(boolean value); }
+
+    private void addBinaryTriggerPrefs(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, int iconRes, int trueRes, int falseRes,
+            boolean current, BoolSetter setter) {
+        final Preference tPref = new Preference(ctx);
+        tPref.setKey("trigger_bin_true");
+        tPref.setIcon(iconRes);
+        tPref.setTitle(trueRes);
+        if (current) tPref.setSummary(R.string.automation_selected);
+        tPref.setOnPreferenceClickListener(p -> {
+            setter.set(true);
+            saveAndReschedule(rule);
             mSubScreen = SubScreen.NONE;
             rebuild();
             return true;
         });
-        screen.addPreference(timeOption);
+        screen.addPreference(tPref);
+
+        final Preference fPref = new Preference(ctx);
+        fPref.setKey("trigger_bin_false");
+        fPref.setIcon(iconRes);
+        fPref.setTitle(falseRes);
+        if (!current) fPref.setSummary(R.string.automation_selected);
+        fPref.setOnPreferenceClickListener(p -> {
+            setter.set(false);
+            saveAndReschedule(rule);
+            mSubScreen = SubScreen.NONE;
+            rebuild();
+            return true;
+        });
+        screen.addPreference(fPref);
     }
 
     private void buildActionPickerScreen(PreferenceScreen screen) {
@@ -562,15 +707,15 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
     }
 
     private static String triggerTypeLabel(Context ctx, Trigger trigger) {
-        if (trigger instanceof TimeTrigger) {
-            return ctx.getString(R.string.automation_trigger_time);
+        if (trigger != null) {
+            return ctx.getString(trigger.getTitleRes());
         }
         return ctx.getString(R.string.automation_trigger_none);
     }
 
     private static int triggerIcon(Trigger trigger) {
-        if (trigger instanceof TimeTrigger) {
-            return R.drawable.ic_automation_schedule;
+        if (trigger != null) {
+            return trigger.getIconRes();
         }
         return R.drawable.ic_automation_add;
     }
