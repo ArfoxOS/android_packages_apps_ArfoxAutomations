@@ -17,6 +17,8 @@
     <string name="automation_disabled">Disabled</string>
     <string name="automation_name">Name</string>
     <string name="automation_name_auto">Automatic</string>
+    <string name="automation_duplicate">Duplicate automation</string>
+    <string name="automation_copy_suffix">%s (Copy)</string>
     <string name="automation_trigger_category">Trigger</string>
     <string name="automation_trigger_type">Trigger type</string>
     <string name="automation_trigger_pick">Choose trigger</string>
@@ -49,6 +51,10 @@
     <string name="automation_action_mobile_data_off">Turn off mobile data</string>
     <string name="automation_toggle_on">Turn on</string>
     <string name="automation_toggle_off">Turn off</string>
+    <string name="automation_run_now">Run now</string>
+    <string name="automation_last_run_never">Never run</string>
+    <string name="automation_last_run_success">Last run: %s (Success)</string>
+    <string name="automation_last_run_fail">Last run: %s (Failed)</string>
     <string name="automation_selected">Selected</string>
     <string name="automation_remove">Remove</string>
     <string name="automation_delete">Delete automation</string>

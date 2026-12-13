@@ -7,7 +7,9 @@ package com.arfox.automations.model;
 
 import android.content.Context;
 import android.text.TextUtils;
+import android.text.format.DateFormat;
 
+import com.arfox.automations.R;
 import com.arfox.automations.model.action.Action;
 import com.arfox.automations.model.condition.Condition;
 import com.arfox.automations.model.trigger.Trigger;
@@ -17,6 +19,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,15 +32,20 @@ public final class AutomationRule {
     public Trigger trigger;
     public final List<Condition> conditions;
     public final List<Action> actions;
+    public long lastRunMillis;
+    public boolean lastRunSuccess;
 
     public AutomationRule(String id, String name, boolean enabled, Trigger trigger,
-            List<Condition> conditions, List<Action> actions) {
+            List<Condition> conditions, List<Action> actions,
+            long lastRunMillis, boolean lastRunSuccess) {
         this.id = id;
         this.name = name;
         this.enabled = enabled;
         this.trigger = trigger;
         this.conditions = conditions;
         this.actions = actions;
+        this.lastRunMillis = lastRunMillis;
+        this.lastRunSuccess = lastRunSuccess;
     }
 
     public static AutomationRule createDefault() {
@@ -47,7 +55,9 @@ public final class AutomationRule {
                 true,
                 null,
                 new ArrayList<>(),
-                new ArrayList<>());
+                new ArrayList<>(),
+                0L,
+                true);
     }
 
     public String displayTitle(Context context) {
@@ -70,6 +80,18 @@ public final class AutomationRule {
         return String.join(" · ", parts);
     }
 
+    public String formatLastRun(Context context) {
+        if (lastRunMillis <= 0) {
+            return context.getString(R.string.automation_last_run_never);
+        }
+        final Date date = new Date(lastRunMillis);
+        final String formatted = DateFormat.getMediumDateFormat(context).format(date)
+                + " " + DateFormat.getTimeFormat(context).format(date);
+        return context.getString(lastRunSuccess
+                ? R.string.automation_last_run_success
+                : R.string.automation_last_run_fail, formatted);
+    }
+
     public JSONObject toJson() throws JSONException {
         final JSONArray condArray = new JSONArray();
         for (Condition c : conditions) {
@@ -85,7 +107,9 @@ public final class AutomationRule {
                 .put("enabled", enabled)
                 .put("trigger", trigger != null ? trigger.toJson() : JSONObject.NULL)
                 .put("conditions", condArray)
-                .put("actions", actionArray);
+                .put("actions", actionArray)
+                .put("lastRunMillis", lastRunMillis)
+                .put("lastRunSuccess", lastRunSuccess);
     }
 
     public static AutomationRule fromJson(JSONObject obj) {
@@ -116,6 +140,9 @@ public final class AutomationRule {
             }
         }
 
-        return new AutomationRule(id, name, enabled, trigger, conditions, actions);
+        final long lastRunMillis = obj.optLong("lastRunMillis", 0L);
+        final boolean lastRunSuccess = obj.optBoolean("lastRunSuccess", true);
+        return new AutomationRule(id, name, enabled, trigger, conditions, actions,
+                lastRunMillis, lastRunSuccess);
     }
 }

@@ -24,6 +24,7 @@ import com.android.settingslib.PrimarySwitchPreference;
 import com.android.settingslib.widget.MainSwitchPreference;
 import com.android.settingslib.widget.SettingsBasePreferenceFragment;
 import com.android.settingslib.widget.ZeroStatePreference;
+import com.arfox.automations.engine.AutomationExecutor;
 import com.arfox.automations.engine.AutomationScheduler;
 import com.arfox.automations.engine.AutomationStore;
 import com.arfox.automations.model.AutomationRule;
@@ -43,6 +44,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.json.JSONObject;
 
 import java.util.List;
+import java.util.UUID;
 
 /** List, editor, and picker sub-screens for user-defined automation rules. */
 public final class AutomationsFragment extends SettingsBasePreferenceFragment {
@@ -212,12 +214,52 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
         });
         screen.addPreference(namePref);
 
+        if (!rule.actions.isEmpty()) {
+            final Preference runPref = new Preference(ctx);
+            runPref.setKey("rule_run_now");
+            runPref.setIcon(R.drawable.ic_automation_run);
+            runPref.setTitle(R.string.automation_run_now);
+            runPref.setSummary(rule.formatLastRun(ctx));
+            runPref.setOnPreferenceClickListener(p -> {
+                AutomationExecutor.runNow(ctx, rule, () -> {
+                    if (isAdded()) {
+                        runPref.setSummary(rule.formatLastRun(requireContext()));
+                    }
+                });
+                return true;
+            });
+            screen.addPreference(runPref);
+        }
+
         addTriggerSection(screen, ctx, rule);
         addConditionsSection(screen, ctx);
         addActionsSection(screen, ctx, rule);
 
         final PreferenceCategory deleteCat = new PreferenceCategory(ctx);
         screen.addPreference(deleteCat);
+
+        if (AutomationStore.findById(ctx, rule.id) != null) {
+            final Preference dupPref = new Preference(ctx);
+            dupPref.setKey("rule_duplicate");
+            dupPref.setIcon(R.drawable.ic_automation_copy);
+            dupPref.setTitle(R.string.automation_duplicate);
+            dupPref.setOnPreferenceClickListener(p -> {
+                try {
+                    final JSONObject copyJson = rule.toJson();
+                    copyJson.put("id", UUID.randomUUID().toString());
+                    copyJson.put("lastRunMillis", 0L);
+                    final AutomationRule copy = AutomationRule.fromJson(copyJson);
+                    copy.name = ctx.getString(R.string.automation_copy_suffix,
+                            rule.displayTitle(ctx));
+                    saveAndReschedule(copy);
+                    mEditingRule = copy;
+                    rebuild();
+                } catch (Exception ignored) {
+                }
+                return true;
+            });
+            deleteCat.addPreference(dupPref);
+        }
 
         final Preference deletePref = new Preference(ctx);
         deletePref.setKey("rule_delete");
