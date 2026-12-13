@@ -35,6 +35,14 @@ import com.arfox.automations.model.action.BluetoothAction;
 import com.arfox.automations.model.action.MobileDataAction;
 import com.arfox.automations.model.action.ToggleAction;
 import com.arfox.automations.model.action.WifiAction;
+import com.arfox.automations.model.condition.BatteryLevelCondition;
+import com.arfox.automations.model.condition.BluetoothConnectedCondition;
+import com.arfox.automations.model.condition.ChargingCondition;
+import com.arfox.automations.model.condition.Condition;
+import com.arfox.automations.model.condition.DayOfWeekCondition;
+import com.arfox.automations.model.condition.StateCondition;
+import com.arfox.automations.model.condition.TimeRangeCondition;
+import com.arfox.automations.model.condition.WifiConnectedCondition;
 import com.arfox.automations.model.trigger.BluetoothConnectedTrigger;
 import com.arfox.automations.model.trigger.BootTrigger;
 import com.arfox.automations.model.trigger.IntervalTrigger;
@@ -53,12 +61,17 @@ import java.util.List;
 import java.util.UUID;
 
 /** List, editor, and picker sub-screens for user-defined automation rules. */
-public final class AutomationsFragment extends SettingsBasePreferenceFragment {
+public final class AutomationsFragment extends SettingsBasePreferenceFragment
+        implements AutomationEditors.Host {
 
-    private enum SubScreen { NONE, PICK_TRIGGER, EDIT_TRIGGER, PICK_ACTION, EDIT_ACTION }
+    private enum SubScreen {
+        NONE, PICK_TRIGGER, EDIT_TRIGGER, PICK_CONDITION, EDIT_CONDITION, PICK_ACTION, EDIT_ACTION
+    }
 
     private AutomationRule mEditingRule;
     private SubScreen mSubScreen = SubScreen.NONE;
+    private int mEditingConditionIndex = -1;
+    private Condition mPendingCondition;
     private int mEditingActionIndex = -1;
     private Action mPendingAction;
 
@@ -74,6 +87,7 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
             }
             final int sub = savedInstanceState.getInt("sub_screen", 0);
             mSubScreen = SubScreen.values()[sub];
+            mEditingConditionIndex = savedInstanceState.getInt("editing_condition_index", -1);
             mEditingActionIndex = savedInstanceState.getInt("editing_action_index", -1);
         }
         setPreferencesFromResource(R.xml.automations_settings, rootKey);
@@ -89,16 +103,14 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
             } catch (Exception ignored) {
             }
             outState.putInt("sub_screen", mSubScreen.ordinal());
+            outState.putInt("editing_condition_index", mEditingConditionIndex);
             outState.putInt("editing_action_index", mEditingActionIndex);
         }
     }
 
     public boolean onBackPressed() {
         if (mSubScreen != SubScreen.NONE) {
-            mSubScreen = SubScreen.NONE;
-            mPendingAction = null;
-            mEditingActionIndex = -1;
-            rebuild();
+            closeSubScreen();
             return true;
         }
         if (mEditingRule != null) {
@@ -109,7 +121,18 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
         return false;
     }
 
-    private void rebuild() {
+    @Override
+    public void closeSubScreen() {
+        mSubScreen = SubScreen.NONE;
+        mPendingCondition = null;
+        mEditingConditionIndex = -1;
+        mPendingAction = null;
+        mEditingActionIndex = -1;
+        rebuild();
+    }
+
+    @Override
+    public void rebuild() {
         final PreferenceScreen screen = getPreferenceScreen();
         screen.removeAll();
 
@@ -125,6 +148,23 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
                 break;
             case EDIT_TRIGGER:
                 buildTriggerEditorScreen(screen, mEditingRule);
+                break;
+            case PICK_CONDITION:
+                buildConditionPickerScreen(screen);
+                break;
+            case EDIT_CONDITION:
+                final Condition cond = (mEditingConditionIndex >= 0
+                        && mEditingConditionIndex < mEditingRule.conditions.size())
+                        ? mEditingRule.conditions.get(mEditingConditionIndex)
+                        : mPendingCondition;
+                if (cond != null) {
+                    requireActivity().setTitle(cond.getTitleRes());
+                    AutomationEditors.buildConditionEditor(
+                            screen, requireContext(), mEditingRule,
+                            cond, mEditingConditionIndex, this);
+                } else {
+                    closeSubScreen();
+                }
                 break;
             case PICK_ACTION:
                 buildActionPickerScreen(screen);
@@ -242,7 +282,7 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
         }
 
         addTriggerSection(screen, ctx, rule);
-        addConditionsSection(screen, ctx);
+        addConditionsSection(screen, ctx, rule);
         addActionsSection(screen, ctx, rule);
 
         final PreferenceCategory deleteCat = new PreferenceCategory(ctx);
@@ -415,16 +455,86 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
                 .show();
     }
 
-    private void addConditionsSection(PreferenceScreen screen, Context ctx) {
+    private void addConditionsSection(PreferenceScreen screen, Context ctx, AutomationRule rule) {
         final PreferenceCategory cat = new PreferenceCategory(ctx);
         cat.setTitle(R.string.automation_conditions_category);
         screen.addPreference(cat);
 
-        final Preference nonePref = new Preference(ctx);
-        nonePref.setKey("rule_conditions_none");
-        nonePref.setTitle(R.string.automation_conditions_none);
-        nonePref.setEnabled(false);
-        cat.addPreference(nonePref);
+        for (int i = 0; i < rule.conditions.size(); i++) {
+            final int index = i;
+            final Condition cond = rule.conditions.get(i);
+            final Preference condPref = new Preference(ctx);
+            condPref.setKey("rule_cond_" + i);
+            condPref.setIcon(cond.getIconRes());
+            condPref.setTitle(cond.getTitleRes());
+            condPref.setSummary(cond.formatSummary(ctx));
+            condPref.setOnPreferenceClickListener(p -> {
+                mEditingConditionIndex = index;
+                mPendingCondition = null;
+                mSubScreen = SubScreen.EDIT_CONDITION;
+                rebuild();
+                return true;
+            });
+            cat.addPreference(condPref);
+        }
+
+        final Preference addCondPref = new Preference(ctx);
+        addCondPref.setKey("rule_cond_add");
+        addCondPref.setTitle(R.string.automation_cond_add);
+        addCondPref.setIcon(R.drawable.ic_automation_add);
+        addCondPref.setOnPreferenceClickListener(p -> {
+            mSubScreen = SubScreen.PICK_CONDITION;
+            rebuild();
+            return true;
+        });
+        cat.addPreference(addCondPref);
+    }
+
+    private void buildConditionPickerScreen(PreferenceScreen screen) {
+        final Context ctx = requireContext();
+        requireActivity().setTitle(R.string.automation_cond_pick);
+
+        final Condition[] options = {
+                new TimeRangeCondition(22, 0, 7, 0),
+                new DayOfWeekCondition(TimeTrigger.ALL_DAYS),
+                new ChargingCondition(true),
+                new BatteryLevelCondition(false, 20),
+                new StateCondition(Condition.TYPE_BATTERY_SAVER, true),
+                new WifiConnectedCondition("", true),
+                new StateCondition(Condition.TYPE_WIFI_STATE, true),
+                new BluetoothConnectedCondition("", "", true),
+                new StateCondition(Condition.TYPE_BLUETOOTH, true),
+                new StateCondition(Condition.TYPE_MOBILE_DATA, true),
+                new StateCondition(Condition.TYPE_AIRPLANE_MODE, true),
+                new StateCondition(Condition.TYPE_VPN, true),
+                new StateCondition(Condition.TYPE_SCREEN, true),
+                new StateCondition(Condition.TYPE_DND, true)
+        };
+        for (Condition option : options) {
+            final Preference pref = new Preference(ctx);
+            pref.setKey("pick_cond_" + option.getType());
+            pref.setIcon(option.getIconRes());
+            pref.setTitle(option.getTitleRes());
+            pref.setSummary(option.getDescriptionRes());
+            pref.setOnPreferenceClickListener(p -> {
+                mEditingConditionIndex = -1;
+                mPendingCondition = option;
+                mSubScreen = SubScreen.EDIT_CONDITION;
+                rebuild();
+                return true;
+            });
+            screen.addPreference(pref);
+        }
+    }
+
+    @Override
+    public void commitCondition(AutomationRule rule, Condition cond, boolean close) {
+        if (mEditingConditionIndex < 0) {
+            rule.conditions.add(cond);
+            mEditingConditionIndex = rule.conditions.size() - 1;
+        }
+        saveAndReschedule(rule);
+        if (close) closeSubScreen();
     }
 
     private void addActionsSection(PreferenceScreen screen, Context ctx, AutomationRule rule) {
@@ -734,9 +844,10 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment {
         return R.drawable.arfox_automation;
     }
 
-    private void saveAndReschedule(AutomationRule rule) {
+    @Override
+    public void saveAndReschedule(AutomationRule rule) {
         final Context ctx = requireContext();
-        if (rule.trigger == null && rule.actions.isEmpty()) {
+        if (rule.trigger == null && rule.conditions.isEmpty() && rule.actions.isEmpty()) {
             AutomationScheduler.cancel(ctx, rule.id);
             AutomationStore.delete(ctx, rule.id);
             return;

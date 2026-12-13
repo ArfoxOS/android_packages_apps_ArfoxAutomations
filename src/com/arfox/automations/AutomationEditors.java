@@ -5,38 +5,259 @@
 
 package com.arfox.automations;
 
+import android.app.TimePickerDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiManager;
+import android.text.InputType;
 import android.text.TextUtils;
+import android.text.format.DateFormat;
 import android.view.ContextThemeWrapper;
+import android.view.LayoutInflater;
+import android.view.View;
 import android.widget.EditText;
+import android.widget.TextView;
 
+import androidx.preference.EditTextPreference;
+import androidx.preference.ListPreference;
 import androidx.preference.Preference;
+import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceScreen;
 
+import com.arfox.automations.model.AutomationRule;
+import com.arfox.automations.model.condition.BatteryLevelCondition;
+import com.arfox.automations.model.condition.BluetoothConnectedCondition;
+import com.arfox.automations.model.condition.ChargingCondition;
+import com.arfox.automations.model.condition.Condition;
+import com.arfox.automations.model.condition.DayOfWeekCondition;
+import com.arfox.automations.model.condition.StateCondition;
+import com.arfox.automations.model.condition.TimeRangeCondition;
+import com.arfox.automations.model.condition.WifiConnectedCondition;
+import com.arfox.automations.model.trigger.TimeTrigger;
 import com.arfox.automations.model.trigger.WifiConnectedTrigger;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.chip.Chip;
+import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Shared picker helpers for triggers, conditions, and actions. */
+/** Shared picker and condition editor helpers. */
 final class AutomationEditors {
+
+    interface Host {
+        void saveAndReschedule(AutomationRule rule);
+        void commitCondition(AutomationRule rule, Condition cond, boolean close);
+        void closeSubScreen();
+        void rebuild();
+    }
 
     interface BtDeviceConsumer { void accept(String address, String name); }
     interface SsidConsumer { void accept(String ssid); }
+    private interface IntConsumer { void accept(int value); }
+    private interface TimeConsumer { void accept(int hour, int minute); }
+    private interface BooleanConsumer { void accept(boolean value); }
 
     private AutomationEditors() {}
 
     static Context materialContext(Context ctx) {
         return new ContextThemeWrapper(ctx,
                 com.google.android.material.R.style.Theme_Material3_DynamicColors_DayNight);
+    }
+
+    static void showDaysDialog(Context ctx, int currentMask, IntConsumer onConfirm) {
+        final Context materialCtx = materialContext(ctx);
+        final View view = LayoutInflater.from(materialCtx)
+                .inflate(R.layout.automation_time_dialog, null, false);
+        view.findViewById(R.id.btn_pick_time).setVisibility(View.GONE);
+        final TextView summaryView = view.findViewById(R.id.days_summary);
+        final ChipGroup chipGroup = view.findViewById(R.id.days_chip_group);
+        final MaterialButton onceBtn = view.findViewById(R.id.btn_days_once);
+        final MaterialButton everydayBtn = view.findViewById(R.id.btn_days_everyday);
+
+        final int[] mask = {currentMask};
+        summaryView.setText(new TimeTrigger(0, 0, mask[0]).formatDays(ctx));
+        final String[] shortNames = ctx.getResources()
+                .getStringArray(R.array.automation_day_short_names);
+        final Chip[] chips = new Chip[7];
+        for (int i = 0; i < 7; i++) {
+            final int dayIndex = i;
+            final Chip chip = new Chip(materialCtx);
+            chip.setText(shortNames[i]);
+            chip.setCheckable(true);
+            chip.setCheckedIconVisible(false);
+            chip.setChecked((currentMask & (1 << i)) != 0);
+            chip.setOnCheckedChangeListener((bv, isChecked) -> {
+                if (isChecked) {
+                    mask[0] |= (1 << dayIndex);
+                } else {
+                    mask[0] &= ~(1 << dayIndex);
+                }
+                summaryView.setText(new TimeTrigger(0, 0, mask[0]).formatDays(ctx));
+            });
+            chips[i] = chip;
+            chipGroup.addView(chip);
+        }
+
+        onceBtn.setOnClickListener(v -> {
+            mask[0] = 0;
+            for (Chip c : chips) c.setChecked(false);
+            summaryView.setText(new TimeTrigger(0, 0, 0).formatDays(ctx));
+        });
+        everydayBtn.setOnClickListener(v -> {
+            mask[0] = TimeTrigger.ALL_DAYS;
+            for (Chip c : chips) c.setChecked(true);
+            summaryView.setText(new TimeTrigger(0, 0, TimeTrigger.ALL_DAYS).formatDays(ctx));
+        });
+
+        new MaterialAlertDialogBuilder(materialCtx)
+                .setTitle(R.string.automation_cond_days)
+                .setView(view)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.ok, (d, w) -> onConfirm.accept(mask[0]))
+                .show();
+    }
+
+    static void buildConditionEditor(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, Condition cond, int condIndex, Host host) {
+        final boolean isExisting = condIndex >= 0;
+        if (cond instanceof TimeRangeCondition) {
+            final TimeRangeCondition tr = (TimeRangeCondition) cond;
+            addTimePref(screen, ctx, "cond_start", R.string.automation_cond_start_time,
+                    tr.startHour, tr.startMinute, (h, m) -> {
+                        tr.startHour = h;
+                        tr.startMinute = m;
+                        host.commitCondition(rule, tr, false);
+                    });
+            addTimePref(screen, ctx, "cond_end", R.string.automation_cond_end_time,
+                    tr.endHour, tr.endMinute, (h, m) -> {
+                        tr.endHour = h;
+                        tr.endMinute = m;
+                        host.commitCondition(rule, tr, false);
+                    });
+            if (!isExisting) {
+                addConfirmPref(screen, ctx, "cond_confirm",
+                        () -> host.commitCondition(rule, tr, true));
+            }
+        } else if (cond instanceof DayOfWeekCondition) {
+            final DayOfWeekCondition dc = (DayOfWeekCondition) cond;
+            final Preference daysPref = new Preference(ctx);
+            daysPref.setKey("cond_days");
+            daysPref.setIcon(dc.getIconRes());
+            daysPref.setTitle(R.string.automation_days);
+            daysPref.setSummary(dc.formatSummary(ctx));
+            daysPref.setOnPreferenceClickListener(p -> {
+                showDaysDialog(ctx, dc.daysMask, mask -> {
+                    dc.daysMask = mask;
+                    host.commitCondition(rule, dc, true);
+                });
+                return true;
+            });
+            screen.addPreference(daysPref);
+            if (!isExisting) {
+                addConfirmPref(screen, ctx, "cond_confirm",
+                        () -> host.commitCondition(rule, dc, true));
+            }
+        } else if (cond instanceof BatteryLevelCondition) {
+            final BatteryLevelCondition bc = (BatteryLevelCondition) cond;
+            final ListPreference modePref = new ListPreference(ctx);
+            modePref.setKey("cond_bat_mode");
+            modePref.setPersistent(false);
+            modePref.setTitle(R.string.automation_cond_battery_mode);
+            modePref.setEntries(new CharSequence[]{
+                    ctx.getString(R.string.automation_cond_battery_above, bc.percent),
+                    ctx.getString(R.string.automation_cond_battery_below, bc.percent)
+            });
+            modePref.setEntryValues(new CharSequence[]{"above", "below"});
+            modePref.setValue(bc.above ? "above" : "below");
+            modePref.setSummary(bc.formatSummary(ctx));
+            modePref.setOnPreferenceChangeListener((p, val) -> {
+                bc.above = "above".equals(val);
+                host.commitCondition(rule, bc, false);
+                modePref.setSummary(bc.formatSummary(ctx));
+                return true;
+            });
+            screen.addPreference(modePref);
+
+            addNumberPref(screen, ctx, "cond_bat_pct",
+                    R.string.automation_cond_battery_percent, bc.percent,
+                    ctx.getString(R.string.automation_percent_value, bc.percent),
+                    0, 100, val -> {
+                        bc.percent = val;
+                        host.commitCondition(rule, bc, !isExisting);
+                        modePref.setSummary(bc.formatSummary(ctx));
+                    });
+            if (!isExisting) {
+                addConfirmPref(screen, ctx, "cond_confirm",
+                        () -> host.commitCondition(rule, bc, true));
+            }
+        } else if (cond instanceof ChargingCondition) {
+            final ChargingCondition cc = (ChargingCondition) cond;
+            addBinaryPrefs(screen, ctx, cond.getIconRes(),
+                    R.string.automation_cond_charging_yes, R.string.automation_cond_charging_no,
+                    cc.charging, isExisting, v -> {
+                        cc.charging = v;
+                        host.commitCondition(rule, cc, true);
+                    });
+        } else if (cond instanceof WifiConnectedCondition) {
+            final WifiConnectedCondition wc = (WifiConnectedCondition) cond;
+            addWifiSelectorPref(screen, ctx, wc.targetLabel(ctx), wc.ssid, newSsid -> {
+                wc.ssid = newSsid;
+                host.commitCondition(rule, wc, false);
+                host.rebuild();
+            });
+            addBinaryPrefs(screen, ctx, cond.getIconRes(),
+                    R.string.automation_cond_wifi_yes, R.string.automation_cond_wifi_no,
+                    wc.connected, isExisting, v -> {
+                        wc.connected = v;
+                        host.commitCondition(rule, wc, true);
+                    });
+        } else if (cond instanceof BluetoothConnectedCondition) {
+            final BluetoothConnectedCondition bc = (BluetoothConnectedCondition) cond;
+            addBluetoothDevicePref(screen, ctx, bc.targetLabel(ctx), bc.address, (addr, name) -> {
+                bc.address = addr;
+                bc.deviceName = name;
+                host.commitCondition(rule, bc, false);
+                host.rebuild();
+            });
+            addBinaryPrefs(screen, ctx, cond.getIconRes(),
+                    R.string.automation_cond_wifi_yes, R.string.automation_cond_wifi_no,
+                    bc.connected, isExisting, v -> {
+                        bc.connected = v;
+                        host.commitCondition(rule, bc, true);
+                    });
+        } else if (cond instanceof StateCondition) {
+            final StateCondition sc = (StateCondition) cond;
+            addBinaryPrefs(screen, ctx, sc.getIconRes(),
+                    sc.getTrueLabelRes(), sc.getFalseLabelRes(),
+                    sc.expected, isExisting, v -> {
+                        sc.expected = v;
+                        host.commitCondition(rule, sc, true);
+                    });
+        }
+
+        if (isExisting) {
+            final PreferenceCategory cat = new PreferenceCategory(ctx);
+            screen.addPreference(cat);
+            final Preference p = new Preference(ctx);
+            p.setKey("cond_remove");
+            p.setIcon(R.drawable.ic_automation_delete);
+            p.setTitle(R.string.automation_remove);
+            p.setOnPreferenceClickListener(pref -> {
+                rule.conditions.remove(condIndex);
+                host.saveAndReschedule(rule);
+                host.closeSubScreen();
+                return true;
+            });
+            cat.addPreference(p);
+        }
     }
 
     static void addBluetoothDevicePref(PreferenceScreen screen, Context ctx,
@@ -150,5 +371,90 @@ final class AutomationEditors {
                 .setPositiveButton(R.string.ok, (d, w) ->
                         onPicked.accept(input.getText().toString().trim()))
                 .show();
+    }
+
+    private static void addTimePref(PreferenceScreen screen, Context ctx, String key,
+            int titleRes, int hour, int minute, TimeConsumer onSet) {
+        final Preference p = new Preference(ctx);
+        p.setKey(key);
+        p.setIcon(R.drawable.ic_automation_schedule);
+        p.setTitle(titleRes);
+        p.setSummary(formatHm(ctx, hour, minute));
+        p.setOnPreferenceClickListener(pref -> {
+            new TimePickerDialog(ctx, (v, h, m) -> {
+                onSet.accept(h, m);
+                p.setSummary(formatHm(ctx, h, m));
+            }, hour, minute, DateFormat.is24HourFormat(ctx)).show();
+            return true;
+        });
+        screen.addPreference(p);
+    }
+
+    private static void addNumberPref(PreferenceScreen screen, Context ctx, String key,
+            int titleRes, int current, String summary, int min, int max, IntConsumer onSet) {
+        final EditTextPreference p = new EditTextPreference(ctx);
+        p.setKey(key);
+        p.setPersistent(false);
+        p.setTitle(titleRes);
+        p.setText(String.valueOf(current));
+        p.setSummary(summary);
+        p.setOnBindEditTextListener(et -> et.setInputType(InputType.TYPE_CLASS_NUMBER));
+        p.setOnPreferenceChangeListener((pref, val) -> {
+            try {
+                final int parsed = Math.max(min, Math.min(max,
+                        Integer.parseInt(val.toString().trim())));
+                onSet.accept(parsed);
+                return true;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        });
+        screen.addPreference(p);
+    }
+
+    private static void addBinaryPrefs(PreferenceScreen screen, Context ctx, int iconRes,
+            int trueRes, int falseRes, boolean current, boolean isExisting,
+            BooleanConsumer onSelect) {
+        final Preference tPref = new Preference(ctx);
+        tPref.setKey("opt_true");
+        tPref.setIcon(iconRes);
+        tPref.setTitle(trueRes);
+        if (isExisting && current) tPref.setSummary(R.string.automation_selected);
+        tPref.setOnPreferenceClickListener(p -> {
+            onSelect.accept(true);
+            return true;
+        });
+        screen.addPreference(tPref);
+
+        final Preference fPref = new Preference(ctx);
+        fPref.setKey("opt_false");
+        fPref.setIcon(iconRes);
+        fPref.setTitle(falseRes);
+        if (isExisting && !current) fPref.setSummary(R.string.automation_selected);
+        fPref.setOnPreferenceClickListener(p -> {
+            onSelect.accept(false);
+            return true;
+        });
+        screen.addPreference(fPref);
+    }
+
+    private static void addConfirmPref(PreferenceScreen screen, Context ctx, String key,
+            Runnable onClick) {
+        final Preference p = new Preference(ctx);
+        p.setKey(key);
+        p.setIcon(R.drawable.ic_automation_add);
+        p.setTitle(R.string.ok);
+        p.setOnPreferenceClickListener(pref -> {
+            onClick.run();
+            return true;
+        });
+        screen.addPreference(p);
+    }
+
+    private static String formatHm(Context ctx, int hour, int minute) {
+        final Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, hour);
+        cal.set(Calendar.MINUTE, minute);
+        return DateFormat.getTimeFormat(ctx).format(cal.getTime());
     }
 }
