@@ -7,6 +7,7 @@ package com.arfox.automations;
 
 import android.app.TimePickerDialog;
 import android.content.Context;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -31,13 +32,21 @@ import com.arfox.automations.engine.AutomationStore;
 import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
 import com.arfox.automations.model.action.AirplaneModeAction;
+import com.arfox.automations.model.action.AutoRotateAction;
 import com.arfox.automations.model.action.BluetoothAction;
+import com.arfox.automations.model.action.BrightnessAction;
+import com.arfox.automations.model.action.DarkThemeAction;
+import com.arfox.automations.model.action.DndAction;
 import com.arfox.automations.model.action.HotspotAction;
 import com.arfox.automations.model.action.LocationAction;
 import com.arfox.automations.model.action.MobileDataAction;
 import com.arfox.automations.model.action.NfcAction;
+import com.arfox.automations.model.action.NightLightAction;
 import com.arfox.automations.model.action.PrivateDnsAction;
+import com.arfox.automations.model.action.RingerModeAction;
+import com.arfox.automations.model.action.ScreenTimeoutAction;
 import com.arfox.automations.model.action.ToggleAction;
+import com.arfox.automations.model.action.VolumeAction;
 import com.arfox.automations.model.action.WifiAction;
 import com.arfox.automations.model.condition.BatteryLevelCondition;
 import com.arfox.automations.model.condition.BluetoothConnectedCondition;
@@ -742,7 +751,15 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
                 new HotspotAction(true),
                 new NfcAction(true),
                 new LocationAction(true),
-                new PrivateDnsAction(PrivateDnsAction.MODE_HOSTNAME, "dns.adguard-dns.com")
+                new PrivateDnsAction(PrivateDnsAction.MODE_HOSTNAME, "dns.adguard-dns.com"),
+                new BrightnessAction(false, 50),
+                new ScreenTimeoutAction(60),
+                new DarkThemeAction(true),
+                new NightLightAction(true),
+                new DndAction(true),
+                new RingerModeAction(AudioManager.RINGER_MODE_VIBRATE),
+                new VolumeAction(AudioManager.STREAM_MUSIC, 50),
+                new AutoRotateAction(true)
         };
         for (Action option : options) {
             final Preference pref = new Preference(ctx);
@@ -788,30 +805,42 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         if (action instanceof ToggleAction) {
             return ctx.getString(((ToggleAction) action).getTitleRes());
         }
-        if (Action.TYPE_PRIVATE_DNS.equals(action.getType())) {
-            return ctx.getString(R.string.automation_action_dns);
+        switch (action.getType()) {
+            case Action.TYPE_PRIVATE_DNS: return ctx.getString(R.string.automation_action_dns);
+            case Action.TYPE_BRIGHTNESS: return ctx.getString(R.string.automation_action_brightness);
+            case Action.TYPE_SCREEN_TIMEOUT: return ctx.getString(R.string.automation_action_timeout);
+            case Action.TYPE_RINGER_MODE: return ctx.getString(R.string.automation_action_ringer);
+            case Action.TYPE_VOLUME: return ctx.getString(R.string.automation_action_volume);
+            default: return "";
         }
-        return "";
     }
 
     private static int actionDescriptionRes(Action action) {
         if (action instanceof ToggleAction) {
             return ((ToggleAction) action).getDescriptionRes();
         }
-        if (Action.TYPE_PRIVATE_DNS.equals(action.getType())) {
-            return R.string.automation_action_dns_desc;
+        switch (action.getType()) {
+            case Action.TYPE_PRIVATE_DNS: return R.string.automation_action_dns_desc;
+            case Action.TYPE_BRIGHTNESS: return R.string.automation_action_brightness_desc;
+            case Action.TYPE_SCREEN_TIMEOUT: return R.string.automation_action_timeout_desc;
+            case Action.TYPE_RINGER_MODE: return R.string.automation_action_ringer_desc;
+            case Action.TYPE_VOLUME: return R.string.automation_action_volume_desc;
+            default: return R.string.automations_title;
         }
-        return R.string.automations_title;
     }
 
     private static int actionIcon(Action action) {
         if (action instanceof ToggleAction) {
             return ((ToggleAction) action).getIconRes();
         }
-        if (Action.TYPE_PRIVATE_DNS.equals(action.getType())) {
-            return R.drawable.ic_automation_dns;
+        switch (action.getType()) {
+            case Action.TYPE_PRIVATE_DNS: return R.drawable.ic_automation_dns;
+            case Action.TYPE_BRIGHTNESS:
+            case Action.TYPE_SCREEN_TIMEOUT: return R.drawable.ic_automation_brightness;
+            case Action.TYPE_RINGER_MODE:
+            case Action.TYPE_VOLUME: return R.drawable.ic_automation_volume;
+            default: return R.drawable.arfox_automation;
         }
-        return R.drawable.arfox_automation;
     }
 
     @Override

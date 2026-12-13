@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
+import android.media.AudioManager;
 import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiManager;
 import android.text.InputType;
@@ -29,8 +30,12 @@ import androidx.preference.PreferenceScreen;
 
 import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
+import com.arfox.automations.model.action.BrightnessAction;
 import com.arfox.automations.model.action.PrivateDnsAction;
+import com.arfox.automations.model.action.RingerModeAction;
+import com.arfox.automations.model.action.ScreenTimeoutAction;
 import com.arfox.automations.model.action.ToggleAction;
+import com.arfox.automations.model.action.VolumeAction;
 import com.arfox.automations.model.condition.BatteryLevelCondition;
 import com.arfox.automations.model.condition.BluetoothConnectedCondition;
 import com.arfox.automations.model.condition.ChargingCondition;
@@ -277,6 +282,54 @@ final class AutomationEditors {
                     });
         } else if (action instanceof PrivateDnsAction) {
             buildDnsEditor(screen, ctx, rule, (PrivateDnsAction) action, isExisting, host);
+        } else if (action instanceof BrightnessAction) {
+            buildBrightnessEditor(screen, ctx, rule, (BrightnessAction) action, isExisting, host);
+        } else if (action instanceof ScreenTimeoutAction) {
+            final ScreenTimeoutAction st = (ScreenTimeoutAction) action;
+            final int[] values = {15, 30, 60, 120, 300, 600, 1800};
+            for (int sec : values) {
+                final Preference p = new Preference(ctx);
+                p.setKey("timeout_" + sec);
+                p.setIcon(R.drawable.ic_automation_brightness);
+                p.setTitle(sec < 60
+                        ? ctx.getString(R.string.automation_seconds_value, sec)
+                        : ctx.getString(R.string.automation_minutes_value, sec / 60));
+                if (isExisting && st.seconds == sec) p.setSummary(R.string.automation_selected);
+                p.setOnPreferenceClickListener(pref -> {
+                    st.seconds = sec;
+                    host.commitAction(rule, st);
+                    return true;
+                });
+                screen.addPreference(p);
+            }
+        } else if (action instanceof RingerModeAction) {
+            final RingerModeAction rm = (RingerModeAction) action;
+            final int[] modes = {
+                    AudioManager.RINGER_MODE_NORMAL,
+                    AudioManager.RINGER_MODE_VIBRATE,
+                    AudioManager.RINGER_MODE_SILENT
+            };
+            final int[] labels = {
+                    R.string.automation_ringer_normal,
+                    R.string.automation_ringer_vibrate,
+                    R.string.automation_ringer_silent
+            };
+            for (int i = 0; i < modes.length; i++) {
+                final int m = modes[i];
+                final Preference p = new Preference(ctx);
+                p.setKey("ringer_" + m);
+                p.setIcon(R.drawable.ic_automation_volume);
+                p.setTitle(labels[i]);
+                if (isExisting && rm.mode == m) p.setSummary(R.string.automation_selected);
+                p.setOnPreferenceClickListener(pref -> {
+                    rm.mode = m;
+                    host.commitAction(rule, rm);
+                    return true;
+                });
+                screen.addPreference(p);
+            }
+        } else if (action instanceof VolumeAction) {
+            buildVolumeEditor(screen, ctx, rule, (VolumeAction) action, isExisting, host);
         }
 
         if (isExisting) {
@@ -342,6 +395,66 @@ final class AutomationEditors {
             return true;
         });
         screen.addPreference(hostPref);
+    }
+
+    private static void buildBrightnessEditor(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, BrightnessAction ba, boolean isExisting, Host host) {
+        final Preference autoPref = new Preference(ctx);
+        autoPref.setKey("bright_auto");
+        autoPref.setIcon(R.drawable.ic_automation_brightness);
+        autoPref.setTitle(R.string.automation_brightness_auto);
+        if (isExisting && ba.auto) autoPref.setSummary(R.string.automation_selected);
+        autoPref.setOnPreferenceClickListener(p -> {
+            ba.auto = true;
+            host.commitAction(rule, ba);
+            return true;
+        });
+        screen.addPreference(autoPref);
+
+        addNumberPref(screen, ctx, "bright_manual", R.string.automation_brightness_manual,
+                ba.percent, ctx.getString(R.string.automation_percent_value, ba.percent),
+                1, 100, val -> {
+                    ba.auto = false;
+                    ba.percent = val;
+                    host.commitAction(rule, ba);
+                });
+    }
+
+    private static void buildVolumeEditor(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, VolumeAction va, boolean isExisting, Host host) {
+        final ListPreference streamPref = new ListPreference(ctx);
+        streamPref.setKey("vol_stream");
+        streamPref.setPersistent(false);
+        streamPref.setIcon(R.drawable.ic_automation_volume);
+        streamPref.setTitle(R.string.automation_volume_stream);
+        streamPref.setEntries(new CharSequence[]{
+                ctx.getString(R.string.automation_volume_media),
+                ctx.getString(R.string.automation_volume_ring),
+                ctx.getString(R.string.automation_volume_alarm),
+                ctx.getString(R.string.automation_volume_notification)
+        });
+        streamPref.setEntryValues(new CharSequence[]{
+                String.valueOf(AudioManager.STREAM_MUSIC),
+                String.valueOf(AudioManager.STREAM_RING),
+                String.valueOf(AudioManager.STREAM_ALARM),
+                String.valueOf(AudioManager.STREAM_NOTIFICATION)
+        });
+        streamPref.setValue(String.valueOf(va.stream));
+        streamPref.setSummary(VolumeAction.streamLabelRes(va.stream));
+        streamPref.setOnPreferenceChangeListener((p, val) -> {
+            va.stream = Integer.parseInt(val.toString());
+            streamPref.setSummary(VolumeAction.streamLabelRes(va.stream));
+            if (isExisting) host.saveAndReschedule(rule);
+            return true;
+        });
+        screen.addPreference(streamPref);
+
+        addNumberPref(screen, ctx, "vol_pct", R.string.automation_cond_battery_percent,
+                va.percent, ctx.getString(R.string.automation_percent_value, va.percent),
+                0, 100, val -> {
+                    va.percent = val;
+                    host.commitAction(rule, va);
+                });
     }
 
     static void addBluetoothDevicePref(PreferenceScreen screen, Context ctx,

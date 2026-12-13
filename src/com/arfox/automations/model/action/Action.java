@@ -21,6 +21,14 @@ public interface Action {
     String TYPE_NFC = "nfc";
     String TYPE_LOCATION = "location";
     String TYPE_PRIVATE_DNS = "private_dns";
+    String TYPE_BRIGHTNESS = "brightness";
+    String TYPE_SCREEN_TIMEOUT = "screen_timeout";
+    String TYPE_DARK_THEME = "dark_theme";
+    String TYPE_NIGHT_LIGHT = "night_light";
+    String TYPE_DND = "dnd";
+    String TYPE_RINGER_MODE = "ringer_mode";
+    String TYPE_VOLUME = "volume";
+    String TYPE_AUTO_ROTATE = "auto_rotate";
 
     String getType();
 
@@ -49,6 +57,22 @@ public interface Action {
                 return LocationAction.fromJson(obj);
             case TYPE_PRIVATE_DNS:
                 return PrivateDnsAction.fromJson(obj);
+            case TYPE_BRIGHTNESS:
+                return BrightnessAction.fromJson(obj);
+            case TYPE_SCREEN_TIMEOUT:
+                return ScreenTimeoutAction.fromJson(obj);
+            case TYPE_DARK_THEME:
+                return DarkThemeAction.fromJson(obj);
+            case TYPE_NIGHT_LIGHT:
+                return NightLightAction.fromJson(obj);
+            case TYPE_DND:
+                return DndAction.fromJson(obj);
+            case TYPE_RINGER_MODE:
+                return RingerModeAction.fromJson(obj);
+            case TYPE_VOLUME:
+                return VolumeAction.fromJson(obj);
+            case TYPE_AUTO_ROTATE:
+                return AutoRotateAction.fromJson(obj);
             default:
                 return null;
         }
