@@ -32,7 +32,11 @@ import com.arfox.automations.model.AutomationRule;
 import com.arfox.automations.model.action.Action;
 import com.arfox.automations.model.action.AirplaneModeAction;
 import com.arfox.automations.model.action.BluetoothAction;
+import com.arfox.automations.model.action.HotspotAction;
+import com.arfox.automations.model.action.LocationAction;
 import com.arfox.automations.model.action.MobileDataAction;
+import com.arfox.automations.model.action.NfcAction;
+import com.arfox.automations.model.action.PrivateDnsAction;
 import com.arfox.automations.model.action.ToggleAction;
 import com.arfox.automations.model.action.WifiAction;
 import com.arfox.automations.model.condition.BatteryLevelCondition;
@@ -170,7 +174,18 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
                 buildActionPickerScreen(screen);
                 break;
             case EDIT_ACTION:
-                buildActionEditorScreen(screen, mEditingRule);
+                final Action act = (mEditingActionIndex >= 0
+                        && mEditingActionIndex < mEditingRule.actions.size())
+                        ? mEditingRule.actions.get(mEditingActionIndex)
+                        : mPendingAction;
+                if (act != null) {
+                    requireActivity().setTitle(actionTitle(requireContext(), act));
+                    AutomationEditors.buildActionEditor(
+                            screen, requireContext(), mEditingRule,
+                            act, mEditingActionIndex, this);
+                } else {
+                    closeSubScreen();
+                }
                 break;
             default:
                 buildEditorScreen(screen, mEditingRule);
@@ -719,18 +734,22 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         final Context ctx = requireContext();
         requireActivity().setTitle(R.string.automation_action_pick);
 
-        final ToggleAction[] options = {
+        final Action[] options = {
                 new AirplaneModeAction(true),
                 new WifiAction(true),
                 new BluetoothAction(true),
-                new MobileDataAction(true)
+                new MobileDataAction(true),
+                new HotspotAction(true),
+                new NfcAction(true),
+                new LocationAction(true),
+                new PrivateDnsAction(PrivateDnsAction.MODE_HOSTNAME, "dns.adguard-dns.com")
         };
-        for (ToggleAction option : options) {
+        for (Action option : options) {
             final Preference pref = new Preference(ctx);
             pref.setKey("pick_action_" + option.getType());
-            pref.setIcon(option.getOnIconRes());
-            pref.setTitle(option.getTitleRes());
-            pref.setSummary(option.getDescriptionRes());
+            pref.setIcon(actionIcon(option));
+            pref.setTitle(actionTitle(ctx, option));
+            pref.setSummary(actionDescriptionRes(option));
             pref.setOnPreferenceClickListener(p -> {
                 mEditingActionIndex = -1;
                 mPendingAction = option;
@@ -742,78 +761,13 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         }
     }
 
-    private void buildActionEditorScreen(PreferenceScreen screen, AutomationRule rule) {
-        final Context ctx = requireContext();
-        final Action action = (mEditingActionIndex >= 0 && mEditingActionIndex < rule.actions.size())
-                ? rule.actions.get(mEditingActionIndex)
-                : mPendingAction;
-        if (!(action instanceof ToggleAction)) {
-            mSubScreen = SubScreen.NONE;
-            buildEditorScreen(screen, rule);
-            return;
-        }
-
-        final ToggleAction toggle = (ToggleAction) action;
-        final boolean isExisting = mEditingActionIndex >= 0;
-        requireActivity().setTitle(toggle.getTitleRes());
-
-        final Preference onPref = new Preference(ctx);
-        onPref.setKey("action_toggle_on");
-        onPref.setIcon(toggle.getOnIconRes());
-        onPref.setTitle(R.string.automation_toggle_on);
-        if (isExisting && toggle.enable) {
-            onPref.setSummary(R.string.automation_selected);
-        }
-        onPref.setOnPreferenceClickListener(p -> {
-            toggle.enable = true;
-            commitAction(rule, toggle);
-            return true;
-        });
-        screen.addPreference(onPref);
-
-        final Preference offPref = new Preference(ctx);
-        offPref.setKey("action_toggle_off");
-        offPref.setIcon(toggle.getOffIconRes());
-        offPref.setTitle(R.string.automation_toggle_off);
-        if (isExisting && !toggle.enable) {
-            offPref.setSummary(R.string.automation_selected);
-        }
-        offPref.setOnPreferenceClickListener(p -> {
-            toggle.enable = false;
-            commitAction(rule, toggle);
-            return true;
-        });
-        screen.addPreference(offPref);
-
-        if (isExisting) {
-            final PreferenceCategory removeCat = new PreferenceCategory(ctx);
-            screen.addPreference(removeCat);
-
-            final Preference removePref = new Preference(ctx);
-            removePref.setKey("action_remove");
-            removePref.setIcon(R.drawable.ic_automation_delete);
-            removePref.setTitle(R.string.automation_remove);
-            removePref.setOnPreferenceClickListener(p -> {
-                rule.actions.remove(mEditingActionIndex);
-                saveAndReschedule(rule);
-                mEditingActionIndex = -1;
-                mSubScreen = SubScreen.NONE;
-                rebuild();
-                return true;
-            });
-            removeCat.addPreference(removePref);
-        }
-    }
-
-    private void commitAction(AutomationRule rule, Action action) {
+    @Override
+    public void commitAction(AutomationRule rule, Action action) {
         if (mEditingActionIndex < 0) {
             rule.actions.add(action);
         }
         saveAndReschedule(rule);
-        mPendingAction = null;
-        mEditingActionIndex = -1;
-        mSubScreen = SubScreen.NONE;
-        rebuild();
+        closeSubScreen();
     }
 
     private static String triggerTypeLabel(Context ctx, Trigger trigger) {
@@ -834,12 +788,28 @@ public final class AutomationsFragment extends SettingsBasePreferenceFragment
         if (action instanceof ToggleAction) {
             return ctx.getString(((ToggleAction) action).getTitleRes());
         }
+        if (Action.TYPE_PRIVATE_DNS.equals(action.getType())) {
+            return ctx.getString(R.string.automation_action_dns);
+        }
         return "";
+    }
+
+    private static int actionDescriptionRes(Action action) {
+        if (action instanceof ToggleAction) {
+            return ((ToggleAction) action).getDescriptionRes();
+        }
+        if (Action.TYPE_PRIVATE_DNS.equals(action.getType())) {
+            return R.string.automation_action_dns_desc;
+        }
+        return R.string.automations_title;
     }
 
     private static int actionIcon(Action action) {
         if (action instanceof ToggleAction) {
             return ((ToggleAction) action).getIconRes();
+        }
+        if (Action.TYPE_PRIVATE_DNS.equals(action.getType())) {
+            return R.drawable.ic_automation_dns;
         }
         return R.drawable.arfox_automation;
     }

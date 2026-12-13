@@ -28,6 +28,9 @@ import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceScreen;
 
 import com.arfox.automations.model.AutomationRule;
+import com.arfox.automations.model.action.Action;
+import com.arfox.automations.model.action.PrivateDnsAction;
+import com.arfox.automations.model.action.ToggleAction;
 import com.arfox.automations.model.condition.BatteryLevelCondition;
 import com.arfox.automations.model.condition.BluetoothConnectedCondition;
 import com.arfox.automations.model.condition.ChargingCondition;
@@ -55,6 +58,7 @@ final class AutomationEditors {
     interface Host {
         void saveAndReschedule(AutomationRule rule);
         void commitCondition(AutomationRule rule, Condition cond, boolean close);
+        void commitAction(AutomationRule rule, Action action);
         void closeSubScreen();
         void rebuild();
     }
@@ -260,6 +264,86 @@ final class AutomationEditors {
         }
     }
 
+    static void buildActionEditor(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, Action action, int actionIndex, Host host) {
+        final boolean isExisting = actionIndex >= 0;
+        if (action instanceof ToggleAction) {
+            final ToggleAction toggle = (ToggleAction) action;
+            addBinaryPrefs(screen, ctx, toggle.getOnIconRes(), toggle.getOffIconRes(),
+                    R.string.automation_toggle_on, R.string.automation_toggle_off,
+                    toggle.enable, isExisting, v -> {
+                        toggle.enable = v;
+                        host.commitAction(rule, toggle);
+                    });
+        } else if (action instanceof PrivateDnsAction) {
+            buildDnsEditor(screen, ctx, rule, (PrivateDnsAction) action, isExisting, host);
+        }
+
+        if (isExisting) {
+            final PreferenceCategory cat = new PreferenceCategory(ctx);
+            screen.addPreference(cat);
+            final Preference p = new Preference(ctx);
+            p.setKey("action_remove");
+            p.setIcon(R.drawable.ic_automation_delete);
+            p.setTitle(R.string.automation_remove);
+            p.setOnPreferenceClickListener(pref -> {
+                rule.actions.remove(actionIndex);
+                host.saveAndReschedule(rule);
+                host.closeSubScreen();
+                return true;
+            });
+            cat.addPreference(p);
+        }
+    }
+
+    private static void buildDnsEditor(PreferenceScreen screen, Context ctx,
+            AutomationRule rule, PrivateDnsAction dns, boolean isExisting, Host host) {
+        final Preference off = new Preference(ctx);
+        off.setKey("dns_off");
+        off.setIcon(R.drawable.ic_automation_dns);
+        off.setTitle(R.string.automation_dns_off);
+        if (isExisting && PrivateDnsAction.MODE_OFF.equals(dns.mode)) {
+            off.setSummary(R.string.automation_selected);
+        }
+        off.setOnPreferenceClickListener(p -> {
+            dns.mode = PrivateDnsAction.MODE_OFF;
+            host.commitAction(rule, dns);
+            return true;
+        });
+        screen.addPreference(off);
+
+        final Preference auto = new Preference(ctx);
+        auto.setKey("dns_auto");
+        auto.setIcon(R.drawable.ic_automation_dns);
+        auto.setTitle(R.string.automation_dns_auto);
+        if (isExisting && PrivateDnsAction.MODE_AUTO.equals(dns.mode)) {
+            auto.setSummary(R.string.automation_selected);
+        }
+        auto.setOnPreferenceClickListener(p -> {
+            dns.mode = PrivateDnsAction.MODE_AUTO;
+            host.commitAction(rule, dns);
+            return true;
+        });
+        screen.addPreference(auto);
+
+        final EditTextPreference hostPref = new EditTextPreference(ctx);
+        hostPref.setKey("dns_host");
+        hostPref.setPersistent(false);
+        hostPref.setIcon(R.drawable.ic_automation_dns);
+        hostPref.setTitle(R.string.automation_dns_hostname);
+        hostPref.setText(dns.hostname);
+        hostPref.setSummary(dns.hostname);
+        hostPref.setOnPreferenceChangeListener((p, val) -> {
+            final String h = val.toString().trim();
+            if (h.isEmpty()) return false;
+            dns.mode = PrivateDnsAction.MODE_HOSTNAME;
+            dns.hostname = h;
+            host.commitAction(rule, dns);
+            return true;
+        });
+        screen.addPreference(hostPref);
+    }
+
     static void addBluetoothDevicePref(PreferenceScreen screen, Context ctx,
             String summary, String currentAddress, BtDeviceConsumer onPicked) {
         final Preference devPref = new Preference(ctx);
@@ -415,9 +499,16 @@ final class AutomationEditors {
     private static void addBinaryPrefs(PreferenceScreen screen, Context ctx, int iconRes,
             int trueRes, int falseRes, boolean current, boolean isExisting,
             BooleanConsumer onSelect) {
+        addBinaryPrefs(screen, ctx, iconRes, iconRes, trueRes, falseRes,
+                current, isExisting, onSelect);
+    }
+
+    private static void addBinaryPrefs(PreferenceScreen screen, Context ctx,
+            int trueIconRes, int falseIconRes, int trueRes, int falseRes,
+            boolean current, boolean isExisting, BooleanConsumer onSelect) {
         final Preference tPref = new Preference(ctx);
         tPref.setKey("opt_true");
-        tPref.setIcon(iconRes);
+        tPref.setIcon(trueIconRes);
         tPref.setTitle(trueRes);
         if (isExisting && current) tPref.setSummary(R.string.automation_selected);
         tPref.setOnPreferenceClickListener(p -> {
@@ -428,7 +519,7 @@ final class AutomationEditors {
 
         final Preference fPref = new Preference(ctx);
         fPref.setKey("opt_false");
-        fPref.setIcon(iconRes);
+        fPref.setIcon(falseIconRes);
         fPref.setTitle(falseRes);
         if (isExisting && !current) fPref.setSummary(R.string.automation_selected);
         fPref.setOnPreferenceClickListener(p -> {

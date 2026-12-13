@@ -17,6 +17,10 @@ public interface Action {
     String TYPE_WIFI = "wifi";
     String TYPE_BLUETOOTH = "bluetooth";
     String TYPE_MOBILE_DATA = "mobile_data";
+    String TYPE_HOTSPOT = "hotspot";
+    String TYPE_NFC = "nfc";
+    String TYPE_LOCATION = "location";
+    String TYPE_PRIVATE_DNS = "private_dns";
 
     String getType();
 
@@ -37,6 +41,14 @@ public interface Action {
                 return BluetoothAction.fromJson(obj);
             case TYPE_MOBILE_DATA:
                 return MobileDataAction.fromJson(obj);
+            case TYPE_HOTSPOT:
+                return HotspotAction.fromJson(obj);
+            case TYPE_NFC:
+                return NfcAction.fromJson(obj);
+            case TYPE_LOCATION:
+                return LocationAction.fromJson(obj);
+            case TYPE_PRIVATE_DNS:
+                return PrivateDnsAction.fromJson(obj);
             default:
                 return null;
         }
